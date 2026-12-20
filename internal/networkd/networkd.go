@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"golang.org/x/sys/unix"
 	"os"
-	"os/exec"
 	"sync"
 	"time"
+
+	"github.com/haboustak/linkctl/internal/command"
 )
 
 func isTTY() bool {
@@ -52,14 +53,13 @@ func progressMessage(ctx context.Context, wg *sync.WaitGroup) {
 }
 
 func Restart() error {
-	cmd := exec.Command("systemctl", "restart", "systemd-networkd")
 	waitGroup := sync.WaitGroup{}
 	ctx, cancel := context.WithCancel(context.Background())
 	waitGroup.Add(1)
 
 	go progressMessage(ctx, &waitGroup)
 
-	err := cmd.Run()
+	err := command.Run("systemctl", "restart", "systemd-networkd")
 	cancel()
 	waitGroup.Wait()
 
