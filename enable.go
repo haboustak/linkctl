@@ -39,7 +39,7 @@ func enable(self *Command) error {
 	}
 
 	if err := networkd.Restart(); err != nil {
-		return fmt.Errorf("failed to restart systemd-networkd: %s", err)
+		return fmt.Errorf("failed to restart systemd-networkd: %w", err)
 	}
 
 	return nil

@@ -29,12 +29,12 @@ func disable(self *Command) error {
 	args := self.Flags.Args()
 
 	if len(args) != 1 {
-		return fmt.Errorf("you must provide the name of the unit to disable")
+		return fmt.Errorf("you must provide the name of the link to disable")
 	}
 
 	netdev, ok := networkd.GetNetDev(args[0])
 	if !ok {
-		return fmt.Errorf("no netdev with the name %s", args[0])
+		return fmt.Errorf("no link with the name %s", args[0])
 	}
 
 	if err := netdev.Disable(); err != nil {
@@ -42,7 +42,7 @@ func disable(self *Command) error {
 	}
 
 	if err := networkd.Restart(); err != nil {
-		return fmt.Errorf("failed to restart systemd-networkd: %s", err)
+		return fmt.Errorf("failed to restart systemd-networkd: %w", err)
 	}
 
 	return nil

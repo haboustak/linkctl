@@ -55,7 +55,7 @@ func (self *NetDev) Enable() error {
 		"/etc/systemd/network/%s",
 		self.Unit.Name)
 	if err := os.Symlink(self.Unit.Path, linkedName); err != nil {
-		return fmt.Errorf("failed to create unit symlink %s", linkedName)
+		return fmt.Errorf("failed to create unit symlink %s: %w", linkedName, err)
 	}
 
 	return nil
@@ -97,7 +97,7 @@ func (self *NetDev) Rename(newName string) error {
 		if self.Network.Unit.ContainsValue("Match", "Name", self.Name) {
 			unit, err := self.Network.Unit.NewDropin("name")
 			if err != nil {
-				return fmt.Errorf("failed to create dropin for unit %s: %w", self.Unit.Path, err)
+				return fmt.Errorf("failed to create dropin for unit %s: %w", self.Network.Unit.Path, err)
 			}
 			self.RenameNetworkUnit = unit
 		}
@@ -111,11 +111,11 @@ func (self *NetDev) Rename(newName string) error {
 	if self.RenameNetworkUnit != nil {
 		if err := self.RenameNetworkUnit.Replace("Match", "Name", self.Name, newName); err != nil {
 			return fmt.Errorf("unable to save dropin unit %s: %w",
-				self.RenameUnit.Path, err)
+				self.RenameNetworkUnit.Path, err)
 		}
 	}
 
-	self.Interface.Delete()
+	deleteErr := self.Interface.Delete()
 
 	if err := self.Reload(); err != nil {
 		return err
@@ -125,7 +125,7 @@ func (self *NetDev) Rename(newName string) error {
 		return err
 	}
 
-	return nil
+	return deleteErr
 }
 
 func (self *NetDev) ResetName() error {
@@ -141,7 +141,7 @@ func (self *NetDev) ResetName() error {
 		}
 	}
 
-	self.Interface.Delete()
+	deleteErr := self.Interface.Delete()
 
 	if err := self.Reload(); err != nil {
 		return err
@@ -151,7 +151,7 @@ func (self *NetDev) ResetName() error {
 		return err
 	}
 
-	return nil
+	return deleteErr
 }
 
 func (self *NetDev) Reload() error {
@@ -311,6 +311,7 @@ func loadNetDevs() {
 			for _, file := range files {
 				netdev, err := NewNetDev(file, linkType)
 				if err != nil {
+					fmt.Fprintf(os.Stderr, "WARN: Failed to load netdev unit %s: %v\n", file, err)
 					continue
 				}
 				_, exist := netdevs[netdev.Name]
