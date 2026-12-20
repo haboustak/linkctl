@@ -2,7 +2,6 @@ package networkd
 
 import (
 	"fmt"
-	"io/ioutil"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,7 +70,7 @@ func SectionEmpty(section *ini.Section) bool {
 }
 
 func dirIsEmpty(path string) bool {
-	entries, err := ioutil.ReadDir(path)
+	entries, err := os.ReadDir(path)
 	if err != nil {
 		return false
 	}
