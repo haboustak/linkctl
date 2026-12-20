@@ -104,7 +104,7 @@ Commands:
 `
 
 func printUsage(usage string) {
-	fmt.Fprintf(os.Stderr, usage)
+	fmt.Fprint(os.Stderr, usage)
 	os.Exit(1)
 }
 
