@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"golang.org/x/sys/unix"
 	"os"
+	"runtime/debug"
 )
 
 var IsATTY bool
-var Version = "1.0.0-dev"
 
 type Command struct {
 	Name  string
@@ -104,11 +104,19 @@ Commands:
 `
 
 func printUsage(usage string) {
-	fmt.Fprintf(os.Stderr, usage)
+	fmt.Fprint(os.Stderr, usage)
 	os.Exit(1)
 }
 
+// Get the embedded build-time version
+func buildVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+		return info.Main.Version
+	}
+	return "(devel)"
+}
+
 func printVersion() {
-	fmt.Fprintf(os.Stdout, "linkctl %s\n", Version)
+	fmt.Fprintf(os.Stdout, "linkctl %s\n", buildVersion())
 	os.Exit(0)
 }
