@@ -36,9 +36,14 @@ func main() {
 	var version bool
 
 	flag.BoolVar(&showHelp, "h", false, "show help")
+	flag.BoolVar(&version, "version", false, "print version information")
+
+	// The list options are accepted here so that they can be used when list is
+	// the default command, but we don't document them in the usage to avoid
+	// confusion with top-level, applies to all commands options.
+	// (e.g. linkctl -a enable eth0.100)
 	flag.BoolVar(&showAll, "a", false, "show all links")
 	flag.BoolVar(&terseMode, "t", false, "only print link names")
-	flag.BoolVar(&version, "version", false, "print version information")
 
 	flag.Usage = func() {
 		usageError(defaultUsage)
@@ -68,6 +73,16 @@ func main() {
 			printHelp(cmd.Usage)
 		}
 
+		// The list options given before the command only apply to list
+		if cmd != cmdList && (showAll || terseMode) {
+			name := "-a"
+			if !showAll {
+				name = "-t"
+			}
+			fmt.Fprintf(os.Stderr, "flag provided but not defined: %s\n", name)
+			usageError(cmd.Usage)
+		}
+
 		// Usage is printed below, so that a request for help goes to
 		// stdout and a bad flag goes to stderr
 		cmd.Flags.Usage = func() {}
@@ -87,7 +102,7 @@ func main() {
 	}
 
 	if !cmdFound {
-		fmt.Fprintf(os.Stderr, "linkctl: unknown operation \"%s\", try \"linkctl -h\"\n", command)
+		fmt.Fprintf(os.Stderr, "linkctl: unknown command \"%s\", try \"linkctl -h\"\n", command)
 		os.Exit(1)
 	}
 }
@@ -95,16 +110,14 @@ func main() {
 var defaultUsage = `linkctl is a tool for managing systemd-networkd virtual interfaces
 
 Usage:
-    linkctl [-h] [-a] [-t] [-version] COMMAND [arguments]
+    linkctl [-h] [-version] [COMMAND [arguments]]
 
 Options:
-   -a           show all links
-   -h           show this help
-   -t           only print link names
-   -version     print version information
+    -h          show this help
+    -version    print version information
 
 Commands:
-    list        list netdev links
+    list        list netdev links (default)
     enable      enable a netdev link
     disable     disable a netdev link
     rename      rename a netdev link

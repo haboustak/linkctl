@@ -54,6 +54,10 @@ func ansiColorStatus(status networkd.LinkStatus) string {
 }
 
 func list(self *Command) error {
+	if args := self.Flags.Args(); len(args) > 0 {
+		return fmt.Errorf("unexpected argument %s", args[0])
+	}
+
 	links := networkd.ListNetDev(showAll)
 	if links == nil {
 		return nil
