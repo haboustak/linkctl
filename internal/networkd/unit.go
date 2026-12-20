@@ -109,7 +109,7 @@ func (self *Unit) Dropins() []string {
 	dropinPath := fmt.Sprintf("/etc/systemd/network/%s.d/*.conf", self.Name)
 	dropins, err := filepath.Glob(dropinPath)
 	if err != nil {
-		panic(fmt.Errorf("Failed to list units at %s: %w", dropinPath, err))
+		panic(fmt.Errorf("failed to list units at %s: %w", dropinPath, err))
 	}
 
 	return dropins
@@ -195,7 +195,6 @@ func (self *Unit) Remove(section string, key string) error {
 
 func (self *Unit) Replace(section string, key string, old string, value string) error {
 	values := self.GetValues(section, key)
-	fmt.Printf("Setting value from %v\n", values)
 	update := make([]string, len(values)+1)
 	kept := 0
 	for _, v := range values {
@@ -204,9 +203,7 @@ func (self *Unit) Replace(section string, key string, old string, value string) 
 			kept += 1
 		}
 	}
-	fmt.Printf("Setting value after %v with |%s|\n", update, value)
 	update[kept] = value
-	fmt.Printf("Setting value to %v\n", update)
 	return self.SetValues(section, key, update)
 }
 

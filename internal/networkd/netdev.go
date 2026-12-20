@@ -40,9 +40,9 @@ var netdevs map[string]*NetDev
 func (self *NetDev) Enable() error {
 	switch self.Status {
 	case LinkEnabled:
-		return fmt.Errorf("The link %s is already enabled", self.Name)
+		return fmt.Errorf("the link %s is already enabled", self.Name)
 	case LinkUserDefined:
-		return fmt.Errorf("The link %s is user-defined and cannot be enabled", self.Name)
+		return fmt.Errorf("the link %s is user-defined and cannot be enabled", self.Name)
 	}
 
 	self.Status = LinkEnabled
@@ -55,7 +55,7 @@ func (self *NetDev) Enable() error {
 		"/etc/systemd/network/%s",
 		self.Unit.Name)
 	if err := os.Symlink(self.Unit.Path, linkedName); err != nil {
-		return fmt.Errorf("Failed to create unit symlink %s", linkedName)
+		return fmt.Errorf("failed to create unit symlink %s: %w", linkedName, err)
 	}
 
 	return nil
@@ -64,9 +64,9 @@ func (self *NetDev) Enable() error {
 func (self *NetDev) Disable() error {
 	switch self.Status {
 	case LinkDisabled:
-		return fmt.Errorf("The link %s is already disabled", self.Name)
+		return fmt.Errorf("the link %s is already disabled", self.Name)
 	case LinkUserDefined:
-		return fmt.Errorf("The link %s is user-defined and cannot be disabled", self.Name)
+		return fmt.Errorf("the link %s is user-defined and cannot be disabled", self.Name)
 	}
 
 	self.Status = LinkDisabled
@@ -87,7 +87,7 @@ func (self *NetDev) Rename(newName string) error {
 	if self.RenameUnit == nil {
 		unit, err := self.Unit.NewDropin("name")
 		if err != nil {
-			return fmt.Errorf("Failed to create dropin for unit %s: %w", self.Unit.Path, err)
+			return fmt.Errorf("failed to create dropin for unit %s: %w", self.Unit.Path, err)
 		}
 		self.RenameUnit = unit
 	}
@@ -97,25 +97,25 @@ func (self *NetDev) Rename(newName string) error {
 		if self.Network.Unit.ContainsValue("Match", "Name", self.Name) {
 			unit, err := self.Network.Unit.NewDropin("name")
 			if err != nil {
-				return fmt.Errorf("Failed to create dropin for unit %s: %w", self.Unit.Path, err)
+				return fmt.Errorf("failed to create dropin for unit %s: %w", self.Network.Unit.Path, err)
 			}
 			self.RenameNetworkUnit = unit
 		}
 	}
 
 	if err := self.RenameUnit.Set("NetDev", "Name", newName); err != nil {
-		return fmt.Errorf("Unable to save dropin unit %s: %w",
+		return fmt.Errorf("unable to save dropin unit %s: %w",
 			self.RenameUnit.Path, err)
 	}
 
 	if self.RenameNetworkUnit != nil {
 		if err := self.RenameNetworkUnit.Replace("Match", "Name", self.Name, newName); err != nil {
-			return fmt.Errorf("Unable to save dropin unit %s: %w",
-				self.RenameUnit.Path, err)
+			return fmt.Errorf("unable to save dropin unit %s: %w",
+				self.RenameNetworkUnit.Path, err)
 		}
 	}
 
-	self.Interface.Delete()
+	deleteErr := self.Interface.Delete()
 
 	if err := self.Reload(); err != nil {
 		return err
@@ -125,7 +125,7 @@ func (self *NetDev) Rename(newName string) error {
 		return err
 	}
 
-	return nil
+	return deleteErr
 }
 
 func (self *NetDev) ResetName() error {
@@ -141,7 +141,7 @@ func (self *NetDev) ResetName() error {
 		}
 	}
 
-	self.Interface.Delete()
+	deleteErr := self.Interface.Delete()
 
 	if err := self.Reload(); err != nil {
 		return err
@@ -151,7 +151,7 @@ func (self *NetDev) ResetName() error {
 		return err
 	}
 
-	return nil
+	return deleteErr
 }
 
 func (self *NetDev) Reload() error {
@@ -256,7 +256,7 @@ func NewNetDev(path string, linkType LinkType) (*NetDev, error) {
 
 	unit, err := NewUnit(path)
 	if err != nil {
-		return nil, fmt.Errorf("Failed to load unit %s: %w", path, err)
+		return nil, fmt.Errorf("failed to load unit %s: %w", path, err)
 	}
 	netdev.Unit = unit
 
@@ -311,6 +311,7 @@ func loadNetDevs() {
 			for _, file := range files {
 				netdev, err := NewNetDev(file, linkType)
 				if err != nil {
+					fmt.Fprintf(os.Stderr, "WARN: Failed to load netdev unit %s: %v\n", file, err)
 					continue
 				}
 				_, exist := netdevs[netdev.Name]

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"golang.org/x/sys/unix"
@@ -40,13 +41,13 @@ func main() {
 	flag.BoolVar(&version, "version", false, "print version information")
 
 	flag.Usage = func() {
-		printUsage(defaultUsage)
+		usageError(defaultUsage)
 	}
 	flag.Parse()
 	args := flag.Args()
 
 	if showHelp && len(args) == 0 {
-		printUsage(defaultUsage)
+		printHelp(defaultUsage)
 	} else if version {
 		printVersion()
 	}
@@ -64,23 +65,29 @@ func main() {
 		}
 
 		if showHelp {
-			printUsage(cmd.Usage)
+			printHelp(cmd.Usage)
 		}
 
-		cmd.Flags.Usage = func() {
-			printUsage(cmd.Usage)
+		// Usage is printed below, so that a request for help goes to
+		// stdout and a bad flag goes to stderr
+		cmd.Flags.Usage = func() {}
+		if err := cmd.Flags.Parse(args); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				printHelp(cmd.Usage)
+			}
+			usageError(cmd.Usage)
 		}
-		cmd.Flags.Parse(args)
-		err := cmd.Run(cmd)
-		if err != nil {
-			fmt.Println(err)
+
+		if err := cmd.Run(cmd); err != nil {
+			fmt.Fprintf(os.Stderr, "linkctl: %v\n", err)
+			os.Exit(1)
 		}
 		cmdFound = true
 		break
 	}
 
 	if !cmdFound {
-		fmt.Fprintf(os.Stderr, "Unknown operation \"%s\", try \"linkctl -h\"\n", command)
+		fmt.Fprintf(os.Stderr, "linkctl: unknown operation \"%s\", try \"linkctl -h\"\n", command)
 		os.Exit(1)
 	}
 }
@@ -103,7 +110,14 @@ Commands:
     rename      rename a netdev link
 `
 
-func printUsage(usage string) {
+// printHelp prints usage that the user asked for
+func printHelp(usage string) {
+	fmt.Fprint(os.Stdout, usage)
+	os.Exit(0)
+}
+
+// usageError prints usage in response to invalid arguments
+func usageError(usage string) {
 	fmt.Fprint(os.Stderr, usage)
 	os.Exit(1)
 }

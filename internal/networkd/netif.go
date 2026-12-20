@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net"
 	"os/exec"
+
+	"github.com/haboustak/linkctl/internal/command"
 )
 
 type Interface struct {
@@ -17,9 +19,8 @@ func (self *Interface) Delete() error {
 		return nil
 	}
 
-	cmd = exec.Command("ip", "link", "del", self.Name)
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("unable to delete link %s", self.Name)
+	if err := command.Run("ip", "link", "del", self.Name); err != nil {
+		return fmt.Errorf("unable to delete link %s: %w", self.Name, err)
 	}
 
 	return nil

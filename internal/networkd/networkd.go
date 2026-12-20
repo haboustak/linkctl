@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"golang.org/x/sys/unix"
 	"os"
-	"os/exec"
 	"sync"
 	"time"
+
+	"github.com/haboustak/linkctl/internal/command"
 )
 
 func isTTY() bool {
-	_, err := unix.IoctlGetTermios(int(os.Stdout.Fd()), unix.TCGETS)
+	_, err := unix.IoctlGetTermios(int(os.Stderr.Fd()), unix.TCGETS)
 	return err == nil
 }
 
@@ -20,7 +21,7 @@ func animateProgress(step int) {
 	if progress < 0 {
 		progress = -progress
 	}
-	fmt.Fprintf(os.Stderr, "\rWaiting on systemd-network to restart [%*s%*s]", progress+1, "=", 5-progress, "")
+	fmt.Fprintf(os.Stderr, "\rWaiting on systemd-networkd to restart [%*s%*s]", progress+1, "=", 5-progress, "")
 }
 
 func progressMessage(ctx context.Context, wg *sync.WaitGroup) {
@@ -38,7 +39,7 @@ func progressMessage(ctx context.Context, wg *sync.WaitGroup) {
 			if animate {
 				animateProgress(count)
 			} else if !endLine {
-				fmt.Print("Waiting on systemd-networkd to restart...")
+				fmt.Fprint(os.Stderr, "Waiting on systemd-networkd to restart...")
 			}
 			endLine = true
 			count++
@@ -52,14 +53,13 @@ func progressMessage(ctx context.Context, wg *sync.WaitGroup) {
 }
 
 func Restart() error {
-	cmd := exec.Command("systemctl", "restart", "systemd-networkd")
 	waitGroup := sync.WaitGroup{}
 	ctx, cancel := context.WithCancel(context.Background())
 	waitGroup.Add(1)
 
 	go progressMessage(ctx, &waitGroup)
 
-	err := cmd.Run()
+	err := command.Run("systemctl", "restart", "systemd-networkd")
 	cancel()
 	waitGroup.Wait()
 
