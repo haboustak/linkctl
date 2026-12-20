@@ -73,7 +73,7 @@ func main() {
 		cmd.Flags.Parse(args)
 		err := cmd.Run(cmd)
 		if err != nil {
-			fmt.Println(err)
+			fmt.Printf("linkctl: %v\n", err)
 		}
 		cmdFound = true
 		break

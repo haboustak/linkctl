@@ -32,11 +32,11 @@ func clearName(netdev *networkd.NetDev) error {
 
 func setName(netdev *networkd.NetDev, name string) error {
 	if _, ok := networkd.GetNetDev(name); ok {
-		return fmt.Errorf("A link with the name %s already exists", name)
+		return fmt.Errorf("a link with the name %s already exists", name)
 	}
 
 	if _, err := net.InterfaceByName(name); err == nil {
-		return fmt.Errorf("A link with the name %s already exists", name)
+		return fmt.Errorf("a link with the name %s already exists", name)
 	}
 
 	return netdev.Rename(name)
@@ -46,13 +46,13 @@ func rename(self *Command) error {
 	args := self.Flags.Args()
 
 	if len(args) < 1 {
-		return errors.New("You must provide the name of the link to rename")
+		return errors.New("you must provide the name of the link to rename")
 	}
 	oldName := args[0]
 
 	netdev, ok := networkd.GetNetDev(oldName)
 	if !ok {
-		return fmt.Errorf("No link with the name %s", oldName)
+		return fmt.Errorf("no link with the name %s", oldName)
 	}
 
 	if len(args) < 2 {
@@ -64,7 +64,7 @@ func rename(self *Command) error {
 	}
 
 	if err := networkd.Restart(); err != nil {
-		return fmt.Errorf("Failed to restart systemd-networkd: %s", err)
+		return fmt.Errorf("failed to restart systemd-networkd: %s", err)
 	}
 
 	return nil

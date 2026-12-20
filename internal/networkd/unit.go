@@ -109,7 +109,7 @@ func (self *Unit) Dropins() []string {
 	dropinPath := fmt.Sprintf("/etc/systemd/network/%s.d/*.conf", self.Name)
 	dropins, err := filepath.Glob(dropinPath)
 	if err != nil {
-		panic(fmt.Errorf("Failed to list units at %s: %w", dropinPath, err))
+		panic(fmt.Errorf("failed to list units at %s: %w", dropinPath, err))
 	}
 
 	return dropins

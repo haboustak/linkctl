@@ -27,14 +27,14 @@ func (self *Network) UpdateNetDev(netdev *NetDev) error {
 	switch netdev.Status {
 	case LinkDisabled:
 		if err := dropinUnit.Delete(); err != nil {
-			return fmt.Errorf("Failed to remove parent unit %s: %w",
+			return fmt.Errorf("failed to remove parent unit %s: %w",
 				dropinUnit.Path, err)
 		}
 	case LinkEnabled:
 		dropinUnit.File.NewSection("Network")
 		dropinUnit.File.Section("Network").NewKey("VLAN", netdev.Name)
 		if err := dropinUnit.Save(); err != nil {
-			return fmt.Errorf("Failed to update parent unit %s: %w",
+			return fmt.Errorf("failed to update parent unit %s: %w",
 				dropinUnit.Path, err)
 		}
 	}
@@ -45,16 +45,16 @@ func (self *Network) UpdateNetDev(netdev *NetDev) error {
 func (self *Network) DropinForNetDev(netdev *NetDev) (*Unit, error) {
 	if self.Interface.NetIf == nil {
 		if self.Interface.Name != "" {
-			return nil, fmt.Errorf("There is no interface \"%s\" for link %s (%s)",
+			return nil, fmt.Errorf("there is no interface \"%s\" for link %s (%s)",
 				self.Interface.Name, netdev.Name, netdev.Unit.Name)
 		}
 		return nil, fmt.Errorf(
-			"Unable to determine the parent interface for link %s (%s)",
+			"unable to determine the parent interface for link %s (%s)",
 			netdev.Name, netdev.Unit.Name)
 	}
 
 	if self.Unit == nil {
-		return nil, fmt.Errorf("Unable to determine network unit for interface %s",
+		return nil, fmt.Errorf("unable to determine network unit for interface %s",
 			self.Interface.Name)
 	}
 
@@ -80,7 +80,7 @@ func getNetworkUnit(intf *Interface) (*Unit, error) {
 		}
 		stateParts := strings.SplitN(line, "=", 2)
 		if len(stateParts) != 2 {
-			return nil, fmt.Errorf("Unable to parse state file for %d", intf.NetIf.Index)
+			return nil, fmt.Errorf("unable to parse state file for %d", intf.NetIf.Index)
 		}
 		networkFile = stateParts[1]
 	}
