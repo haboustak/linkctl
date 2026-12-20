@@ -19,25 +19,19 @@ jobs:
           go-version-file: go.mod
 
       - name: Format
-        run: |
-          unformatted="$(gofmt -l .)"
-          if [ -n "${unformatted}" ]; then
-            echo "Files need gofmt:"
-            echo "${unformatted}"
-            exit 1
-          fi
+        run: make fmt
 
       - name: Tidy
-        run: go mod tidy -diff
+        run: make tidy
 
       - name: Vet
-        run: go vet ./...
+        run: make vet
 
       - name: Staticcheck
-        run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+        run: make staticcheck
 
       - name: Vulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: make vulncheck
 
       - name: Build
-        run: go build -v .
+        run: make build
