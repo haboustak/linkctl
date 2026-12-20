@@ -5,23 +5,21 @@ A utility for managing systemd-networkd virtual interfaces.
 linkctl is a tool for managing systemd-networkd virtual interfaces
 
 Usage:
-    linkctl [-h] [-a] [-t] [-version] COMMAND [arguments]
+    linkctl [-h] [-version] [COMMAND [arguments]]
 
 Options:
-   -a           show all links
-   -h           show this help
-   -t           only print link names
-   -version     print version information
+    -h          show this help
+    -version    print version information
 
 Commands:
-    list        list netdev links
+    list        list netdev links (default)
     enable      enable a netdev link
     disable     disable a netdev link
     rename      rename a netdev link
 ```
 
 ## Examples
-List  all enabled and available netdev links.
+List all enabled and available netdev links.
 ``` bash
 # linkctl list [-a]
 $ linkctl list -a

@@ -47,6 +47,8 @@ func rename(self *Command) error {
 
 	if len(args) < 1 {
 		return errors.New("you must provide the name of the link to rename")
+	} else if len(args) > 2 {
+		return fmt.Errorf("unexpected argument %s", args[2])
 	}
 	oldName := args[0]
 

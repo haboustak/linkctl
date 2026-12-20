@@ -25,8 +25,10 @@ Options:
 func enable(self *Command) error {
 	args := self.Flags.Args()
 
-	if len(args) != 1 {
+	if len(args) < 1 {
 		return fmt.Errorf("you must provide the name of the link to enable")
+	} else if len(args) > 1 {
+		return fmt.Errorf("unexpected argument %s", args[1])
 	}
 
 	netdev, ok := networkd.GetNetDev(args[0])
