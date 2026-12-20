@@ -28,7 +28,9 @@ jobs:
 
       - name: Build
         run: |
-          go build -v -ldflags="-X 'main.Version=${VERSION}'" .
+          go build -v .
+          # Verify the VCS version stamped by go build matches our tag
+          test "$(./linkctl -version)" = "linkctl ${VERSION}"
           tar zcvf "linkctl-${VERSION}.tar.gz" linkctl
 
       - name: Create release
