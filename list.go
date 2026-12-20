@@ -68,8 +68,7 @@ func list(self *Command) error {
 		printLink(w, link)
 	}
 
-	w.Flush()
-	return nil
+	return w.Flush()
 }
 func printLink(w io.Writer, link *networkd.NetDev) {
 	if terseMode {
