@@ -2,6 +2,7 @@ package networkd
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -89,7 +90,19 @@ func (self *NetDev) Disable() error {
 	return self.Interface.Delete()
 }
 
+// Rename changes the name of the link. An empty name resets the link to the
+// name in its unit file.
 func (self *NetDev) Rename(newName string) error {
+	if newName != "" {
+		if _, ok := GetNetDev(newName); ok {
+			return fmt.Errorf("a link with the name %s already exists", newName)
+		}
+
+		if _, err := net.InterfaceByName(newName); err == nil {
+			return fmt.Errorf("a link with the name %s already exists", newName)
+		}
+	}
+
 	parent, err := self.parentNetwork()
 	if err != nil {
 		return err
@@ -98,66 +111,46 @@ func (self *NetDev) Rename(newName string) error {
 	network, _ := NetworkFromIntf(self.Name)
 	renameNetworkUnit := self.findNetworkDropin(network)
 
-	if self.RenameUnit == nil {
-		unit, err := self.Unit.NewDropin("name")
-		if err != nil {
-			return fmt.Errorf("unable to read the drop-in for unit %s: %w", self.Unit.Path, err)
-		}
-		self.RenameUnit = unit
-	}
-
-	if network != nil && renameNetworkUnit == nil {
-		// We only need to extend the network config if it matches this netdev by name
-		if network.Unit.ContainsValue("Match", "Name", self.Name) {
-			unit, err := network.Unit.NewDropin("name")
-			if err != nil {
-				return fmt.Errorf("unable to read the drop-in for unit %s: %w", network.Unit.Path, err)
+	if newName == "" {
+		if self.RenameUnit != nil {
+			if err := self.RenameUnit.Remove("NetDev", "Name"); err != nil {
+				return err
 			}
-			renameNetworkUnit = unit
 		}
-	}
 
-	if err := self.RenameUnit.Set("NetDev", "Name", newName); err != nil {
-		return fmt.Errorf("unable to save the drop-in: %w", err)
-	}
+		if renameNetworkUnit != nil {
+			if err := renameNetworkUnit.Exclude("Match", "Name", self.Name); err != nil {
+				return err
+			}
+		}
+	} else {
+		if self.RenameUnit == nil {
+			unit, err := self.Unit.NewDropin("name")
+			if err != nil {
+				return fmt.Errorf("unable to read the drop-in for unit %s: %w", self.Unit.Path, err)
+			}
+			self.RenameUnit = unit
+		}
 
-	if renameNetworkUnit != nil {
-		if err := renameNetworkUnit.Replace("Match", "Name", self.Name, newName); err != nil {
+		if network != nil && renameNetworkUnit == nil {
+			// We only need to extend the network config if it matches this netdev by name
+			if network.Unit.ContainsValue("Match", "Name", self.Name) {
+				unit, err := network.Unit.NewDropin("name")
+				if err != nil {
+					return fmt.Errorf("unable to read the drop-in for unit %s: %w", network.Unit.Path, err)
+				}
+				renameNetworkUnit = unit
+			}
+		}
+
+		if err := self.RenameUnit.Set("NetDev", "Name", newName); err != nil {
 			return fmt.Errorf("unable to save the drop-in: %w", err)
 		}
-	}
 
-	deleteErr := self.Interface.Delete()
-
-	if err := self.Reload(); err != nil {
-		return err
-	}
-
-	if err := parent.UpdateNetDev(self); err != nil {
-		return err
-	}
-
-	return deleteErr
-}
-
-func (self *NetDev) ResetName() error {
-	parent, err := self.parentNetwork()
-	if err != nil {
-		return err
-	}
-
-	network, _ := NetworkFromIntf(self.Name)
-	renameNetworkUnit := self.findNetworkDropin(network)
-
-	if self.RenameUnit != nil {
-		if err := self.RenameUnit.Remove("NetDev", "Name"); err != nil {
-			return err
-		}
-	}
-
-	if renameNetworkUnit != nil {
-		if err := renameNetworkUnit.Exclude("Match", "Name", self.Name); err != nil {
-			return err
+		if renameNetworkUnit != nil {
+			if err := renameNetworkUnit.Replace("Match", "Name", self.Name, newName); err != nil {
+				return fmt.Errorf("unable to save the drop-in: %w", err)
+			}
 		}
 	}
 
