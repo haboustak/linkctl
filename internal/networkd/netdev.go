@@ -48,7 +48,7 @@ func (self *NetDev) Enable() error {
 
 	self.Status = LinkEnabled
 
-	if err := parent.UpdateNetDev(self); err != nil {
+	if err := self.updateParent(parent); err != nil {
 		return err
 	}
 
@@ -77,7 +77,7 @@ func (self *NetDev) Disable() error {
 
 	self.Status = LinkDisabled
 
-	if err := parent.UpdateNetDev(self); err != nil {
+	if err := self.updateParent(parent); err != nil {
 		return err
 	}
 
@@ -149,11 +149,11 @@ func (self *NetDev) Rename(newName string) error {
 			if err := renameNetworkUnit.Replace("Match", "Name", self.Name, newName); err != nil {
 				return err
 			}
-		} else if network != nil && network.Unit.ContainsValue("Match", "Name", self.Name) {
+		} else if network != nil && network.ContainsValue("Match", "Name", self.Name) {
 			// We only need to extend the network config if it matches this netdev by name
-			unit, err := network.Unit.NewDropin("name")
+			unit, err := network.NewDropin("name")
 			if err != nil {
-				return fmt.Errorf("unable to read the drop-in for unit %s: %w", network.Unit.Path, err)
+				return fmt.Errorf("unable to read the drop-in for unit %s: %w", network.Path, err)
 			}
 			if err := unit.Include("Match", "Name", newName); err != nil {
 				return err
@@ -172,14 +172,38 @@ func (self *NetDev) Rename(newName string) error {
 
 	self.load()
 
-	if err := parent.UpdateNetDev(self); err != nil {
+	if err := self.updateParent(parent); err != nil {
 		return err
 	}
 
 	return deleteErr
 }
 
-func (self *NetDev) parentNetwork() (*Network, error) {
+func (self *NetDev) updateParent(parent *Unit) error {
+	dropinName := strings.TrimSuffix(self.Unit.Name, ".netdev")
+	dropinUnit, err := parent.NewDropin(dropinName)
+	if err != nil {
+		return err
+	}
+
+	switch self.Status {
+	case LinkDisabled:
+		if err := dropinUnit.Delete(); err != nil {
+			return fmt.Errorf("unable to remove the parent unit: %w", err)
+		}
+	case LinkEnabled:
+		if err := dropinUnit.Set("Network", "VLAN", self.Name); err != nil {
+			return fmt.Errorf("unable to update the parent unit: %w", err)
+		}
+		if err := dropinUnit.Save(); err != nil {
+			return fmt.Errorf("unable to update the parent unit: %w", err)
+		}
+	}
+
+	return nil
+}
+
+func (self *NetDev) parentNetwork() (*Unit, error) {
 	intfName, err := self.parseUnitName()
 	if err != nil {
 		return nil, err
@@ -240,13 +264,13 @@ func (self *NetDev) applyConfig(unit *Unit) {
 	}
 }
 
-func (self *NetDev) findNetworkDropin(network *Network) *Unit {
+func (self *NetDev) findNetworkDropin(network *Unit) *Unit {
 	if network == nil {
 		return nil
 	}
 
 	var dropin *Unit
-	for _, unit := range network.Unit.Dropins() {
+	for _, unit := range network.Dropins() {
 		if unit.ContainsValue("Match", "Name", self.Name) {
 			dropin = unit
 		}
