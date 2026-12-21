@@ -115,13 +115,17 @@ func (self *NetDev) Rename(newName string) error {
 
 	if newName == "" {
 		if self.RenameUnit != nil {
-			if err := self.RenameUnit.Remove("NetDev", "Name"); err != nil {
+			self.RenameUnit.Remove("NetDev", "Name")
+			if err := saveOrDelete(self.RenameUnit); err != nil {
 				return err
 			}
 		}
 
 		if renameNetworkUnit != nil {
 			if err := renameNetworkUnit.Exclude("Match", "Name", self.Name); err != nil {
+				return err
+			}
+			if err := saveOrDelete(renameNetworkUnit); err != nil {
 				return err
 			}
 		}
@@ -134,23 +138,31 @@ func (self *NetDev) Rename(newName string) error {
 			self.RenameUnit = unit
 		}
 
-		if network != nil && renameNetworkUnit == nil {
-			// We only need to extend the network config if it matches this netdev by name
-			if network.Unit.ContainsValue("Match", "Name", self.Name) {
-				unit, err := network.Unit.NewDropin("name")
-				if err != nil {
-					return fmt.Errorf("unable to read the drop-in for unit %s: %w", network.Unit.Path, err)
-				}
-				renameNetworkUnit = unit
-			}
-		}
-
 		if err := self.RenameUnit.Set("NetDev", "Name", newName); err != nil {
+			return err
+		}
+		if err := self.RenameUnit.Save(); err != nil {
 			return fmt.Errorf("unable to save the drop-in: %w", err)
 		}
 
 		if renameNetworkUnit != nil {
 			if err := renameNetworkUnit.Replace("Match", "Name", self.Name, newName); err != nil {
+				return err
+			}
+		} else if network != nil && network.Unit.ContainsValue("Match", "Name", self.Name) {
+			// We only need to extend the network config if it matches this netdev by name
+			unit, err := network.Unit.NewDropin("name")
+			if err != nil {
+				return fmt.Errorf("unable to read the drop-in for unit %s: %w", network.Unit.Path, err)
+			}
+			if err := unit.Include("Match", "Name", newName); err != nil {
+				return err
+			}
+			renameNetworkUnit = unit
+		}
+
+		if renameNetworkUnit != nil {
+			if err := renameNetworkUnit.Save(); err != nil {
 				return fmt.Errorf("unable to save the drop-in: %w", err)
 			}
 		}
@@ -198,7 +210,7 @@ func (self *NetDev) parseUnitName() (string, error) {
 func (self *NetDev) load() {
 	self.applyConfig(self.Unit)
 
-	for unit := range self.Unit.DropinUnits() {
+	for _, unit := range self.Unit.Dropins() {
 		origName := self.Name
 		self.applyConfig(unit)
 
@@ -206,6 +218,14 @@ func (self *NetDev) load() {
 			self.RenameUnit = unit
 		}
 	}
+}
+
+func saveOrDelete(unit *Unit) error {
+	if unit.IsEmpty() {
+		return unit.Delete()
+	}
+
+	return unit.Save()
 }
 
 func (self *NetDev) applyConfig(unit *Unit) {
@@ -226,13 +246,9 @@ func (self *NetDev) findNetworkDropin(network *Network) *Unit {
 	}
 
 	var dropin *Unit
-	for unit := range network.Unit.DropinUnits() {
-		match, _ := unit.Get("Match", "Name")
-		for _, name := range strings.Split(match, " ") {
-			if name == self.Name {
-				dropin = unit
-				break
-			}
+	for _, unit := range network.Unit.Dropins() {
+		if unit.ContainsValue("Match", "Name", self.Name) {
+			dropin = unit
 		}
 	}
 

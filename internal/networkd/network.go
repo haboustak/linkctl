@@ -3,7 +3,6 @@ package networkd
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/haboustak/linkctl/internal/command"
@@ -26,6 +25,9 @@ func (self *Network) UpdateNetDev(netdev *NetDev) error {
 		}
 	case LinkEnabled:
 		if err := dropinUnit.Set("Network", "VLAN", netdev.Name); err != nil {
+			return fmt.Errorf("unable to update the parent unit: %w", err)
+		}
+		if err := dropinUnit.Save(); err != nil {
 			return fmt.Errorf("unable to update the parent unit: %w", err)
 		}
 	}
@@ -61,14 +63,15 @@ func getNetworkUnit(intfName string) (*Unit, error) {
 		return nil, fmt.Errorf("there is no network file for interface \"%s\"", intfName)
 	}
 
-	if _, err := os.Stat(networkFile); err != nil {
-		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("the network file for interface \"%s\" does not exist: %s", intfName, networkFile)
-		}
+	unit, err := NewUnit(networkFile)
+	if err != nil {
 		return nil, err
 	}
+	if !unit.Exists {
+		return nil, fmt.Errorf("the network file for interface \"%s\" does not exist: %s", intfName, networkFile)
+	}
 
-	return NewUnit(networkFile)
+	return unit, nil
 }
 
 func NetworkFromIntf(intfName string) (*Network, error) {
