@@ -9,16 +9,13 @@ import (
 )
 
 type NetDev struct {
-	Name              string
-	Kind              string
-	Description       string
-	Unit              *Unit
-	Status            LinkStatus
-	RenameUnit        *Unit
-	RenameNetworkUnit *Unit
-	Interface         *Interface
-	Network           *Network
-	ParentNetwork     *Network
+	Name        string
+	Kind        string
+	Description string
+	Unit        *Unit
+	Status      LinkStatus
+	RenameUnit  *Unit
+	Interface   *Interface
 }
 
 type LinkStatus string
@@ -45,9 +42,14 @@ func (self *NetDev) Enable() error {
 		return fmt.Errorf("the link %s is user-defined and cannot be enabled", self.Name)
 	}
 
+	parent, err := self.parentNetwork()
+	if err != nil {
+		return err
+	}
+
 	self.Status = LinkEnabled
 
-	if err := self.ParentNetwork.UpdateNetDev(self); err != nil {
+	if err := parent.UpdateNetDev(self); err != nil {
 		return err
 	}
 
@@ -55,7 +57,7 @@ func (self *NetDev) Enable() error {
 		"/etc/systemd/network/%s",
 		self.Unit.Name)
 	if err := os.Symlink(self.Unit.Path, linkedName); err != nil {
-		return fmt.Errorf("failed to create unit symlink %s: %w", linkedName, err)
+		return fmt.Errorf("unable to create the unit symlink: %w", err)
 	}
 
 	return nil
@@ -69,14 +71,18 @@ func (self *NetDev) Disable() error {
 		return fmt.Errorf("the link %s is user-defined and cannot be disabled", self.Name)
 	}
 
-	self.Status = LinkDisabled
-
-	if err := self.ParentNetwork.UpdateNetDev(self); err != nil {
+	parent, err := self.parentNetwork()
+	if err != nil {
 		return err
 	}
 
-	err := os.Remove(self.Unit.Path)
-	if err != nil {
+	self.Status = LinkDisabled
+
+	if err := parent.UpdateNetDev(self); err != nil {
+		return err
+	}
+
+	if err := os.Remove(self.Unit.Path); err != nil {
 		return err
 	}
 
@@ -84,34 +90,40 @@ func (self *NetDev) Disable() error {
 }
 
 func (self *NetDev) Rename(newName string) error {
+	parent, err := self.parentNetwork()
+	if err != nil {
+		return err
+	}
+
+	network, _ := NetworkFromIntf(self.Name)
+	renameNetworkUnit := self.findNetworkDropin(network)
+
 	if self.RenameUnit == nil {
 		unit, err := self.Unit.NewDropin("name")
 		if err != nil {
-			return fmt.Errorf("failed to create dropin for unit %s: %w", self.Unit.Path, err)
+			return fmt.Errorf("unable to read the drop-in for unit %s: %w", self.Unit.Path, err)
 		}
 		self.RenameUnit = unit
 	}
 
-	if self.Network != nil && self.Network.Unit != nil && self.RenameNetworkUnit == nil {
+	if network != nil && renameNetworkUnit == nil {
 		// We only need to extend the network config if it matches this netdev by name
-		if self.Network.Unit.ContainsValue("Match", "Name", self.Name) {
-			unit, err := self.Network.Unit.NewDropin("name")
+		if network.Unit.ContainsValue("Match", "Name", self.Name) {
+			unit, err := network.Unit.NewDropin("name")
 			if err != nil {
-				return fmt.Errorf("failed to create dropin for unit %s: %w", self.Network.Unit.Path, err)
+				return fmt.Errorf("unable to read the drop-in for unit %s: %w", network.Unit.Path, err)
 			}
-			self.RenameNetworkUnit = unit
+			renameNetworkUnit = unit
 		}
 	}
 
 	if err := self.RenameUnit.Set("NetDev", "Name", newName); err != nil {
-		return fmt.Errorf("unable to save dropin unit %s: %w",
-			self.RenameUnit.Path, err)
+		return fmt.Errorf("unable to save the drop-in: %w", err)
 	}
 
-	if self.RenameNetworkUnit != nil {
-		if err := self.RenameNetworkUnit.Replace("Match", "Name", self.Name, newName); err != nil {
-			return fmt.Errorf("unable to save dropin unit %s: %w",
-				self.RenameNetworkUnit.Path, err)
+	if renameNetworkUnit != nil {
+		if err := renameNetworkUnit.Replace("Match", "Name", self.Name, newName); err != nil {
+			return fmt.Errorf("unable to save the drop-in: %w", err)
 		}
 	}
 
@@ -121,7 +133,7 @@ func (self *NetDev) Rename(newName string) error {
 		return err
 	}
 
-	if err := self.ParentNetwork.UpdateNetDev(self); err != nil {
+	if err := parent.UpdateNetDev(self); err != nil {
 		return err
 	}
 
@@ -129,14 +141,22 @@ func (self *NetDev) Rename(newName string) error {
 }
 
 func (self *NetDev) ResetName() error {
+	parent, err := self.parentNetwork()
+	if err != nil {
+		return err
+	}
+
+	network, _ := NetworkFromIntf(self.Name)
+	renameNetworkUnit := self.findNetworkDropin(network)
+
 	if self.RenameUnit != nil {
 		if err := self.RenameUnit.Remove("NetDev", "Name"); err != nil {
 			return err
 		}
 	}
 
-	if self.RenameNetworkUnit != nil {
-		if err := self.RenameNetworkUnit.Exclude("Match", "Name", self.Name); err != nil {
+	if renameNetworkUnit != nil {
+		if err := renameNetworkUnit.Exclude("Match", "Name", self.Name); err != nil {
 			return err
 		}
 	}
@@ -147,7 +167,7 @@ func (self *NetDev) ResetName() error {
 		return err
 	}
 
-	if err := self.ParentNetwork.UpdateNetDev(self); err != nil {
+	if err := parent.UpdateNetDev(self); err != nil {
 		return err
 	}
 
@@ -155,15 +175,16 @@ func (self *NetDev) ResetName() error {
 }
 
 func (self *NetDev) Reload() error {
-	if err := self.loadUnit(); err != nil {
-		return err
+	return self.loadUnit()
+}
+
+func (self *NetDev) parentNetwork() (*Network, error) {
+	intfName, err := self.parseUnitName()
+	if err != nil {
+		return nil, err
 	}
 
-	if err := self.findNetworkDropin(); err != nil {
-		return err
-	}
-
-	return nil
+	return NetworkFromIntf(intfName)
 }
 
 func (self *NetDev) parseUnitName() (string, error) {
@@ -233,22 +254,23 @@ func (self *NetDev) applyDropinConfigs() error {
 	return nil
 }
 
-func (self *NetDev) findNetworkDropin() error {
-	if self.Network == nil || self.Network.Unit == nil {
+func (self *NetDev) findNetworkDropin(network *Network) *Unit {
+	if network == nil {
 		return nil
 	}
 
-	for unit := range self.Network.Unit.DropinUnits() {
+	var dropin *Unit
+	for unit := range network.Unit.DropinUnits() {
 		match := unit.Get("Match", "Name")
 		for _, name := range strings.Split(match, " ") {
 			if name == self.Name {
-				self.RenameNetworkUnit = unit
+				dropin = unit
 				break
 			}
 		}
 	}
 
-	return nil
+	return dropin
 }
 
 func NewNetDev(path string, linkType LinkType) (*NetDev, error) {
@@ -256,19 +278,11 @@ func NewNetDev(path string, linkType LinkType) (*NetDev, error) {
 
 	unit, err := NewUnit(path)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load unit %s: %w", path, err)
+		return nil, err
 	}
 	netdev.Unit = unit
 
 	if err := netdev.loadUnit(); err != nil {
-		return nil, err
-	}
-
-	intfName, _ := netdev.parseUnitName()
-	netdev.Network = NetworkFromIntf(netdev.Name)
-	netdev.ParentNetwork = NetworkFromIntf(intfName)
-
-	if err := netdev.findNetworkDropin(); err != nil {
 		return nil, err
 	}
 

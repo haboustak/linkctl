@@ -37,7 +37,7 @@ func enable(self *Command) error {
 	}
 
 	if err := netdev.Enable(); err != nil {
-		return err
+		return fmt.Errorf("enable %s failed: %w", args[0], err)
 	}
 
 	if err := networkd.Restart(); err != nil {

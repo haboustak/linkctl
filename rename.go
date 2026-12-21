@@ -59,10 +59,10 @@ func rename(self *Command) error {
 
 	if len(args) < 2 {
 		if err := clearName(netdev); err != nil {
-			return err
+			return fmt.Errorf("rename %s failed: %w", oldName, err)
 		}
 	} else if err := setName(netdev, args[1]); err != nil {
-		return err
+		return fmt.Errorf("rename %s failed: %w", oldName, err)
 	}
 
 	if err := networkd.Restart(); err != nil {

@@ -12,12 +12,6 @@ type Network struct {
 	Unit      *Unit
 }
 
-var intfNetwork map[string]*Network
-
-func init() {
-	intfNetwork = make(map[string]*Network)
-}
-
 func (self *Network) UpdateNetDev(netdev *NetDev) error {
 	dropinUnit, err := self.DropinForNetDev(netdev)
 	if err != nil {
@@ -27,15 +21,13 @@ func (self *Network) UpdateNetDev(netdev *NetDev) error {
 	switch netdev.Status {
 	case LinkDisabled:
 		if err := dropinUnit.Delete(); err != nil {
-			return fmt.Errorf("failed to remove parent unit %s: %w",
-				dropinUnit.Path, err)
+			return fmt.Errorf("unable to remove the parent unit: %w", err)
 		}
 	case LinkEnabled:
 		dropinUnit.File.NewSection("Network")
 		dropinUnit.File.Section("Network").NewKey("VLAN", netdev.Name)
 		if err := dropinUnit.Save(); err != nil {
-			return fmt.Errorf("failed to update parent unit %s: %w",
-				dropinUnit.Path, err)
+			return fmt.Errorf("unable to update the parent unit: %w", err)
 		}
 	}
 
@@ -43,21 +35,6 @@ func (self *Network) UpdateNetDev(netdev *NetDev) error {
 }
 
 func (self *Network) DropinForNetDev(netdev *NetDev) (*Unit, error) {
-	if self.Interface.NetIf == nil {
-		if self.Interface.Name != "" {
-			return nil, fmt.Errorf("there is no interface \"%s\" for link %s (%s)",
-				self.Interface.Name, netdev.Name, netdev.Unit.Name)
-		}
-		return nil, fmt.Errorf(
-			"unable to determine the parent interface for link %s (%s)",
-			netdev.Name, netdev.Unit.Name)
-	}
-
-	if self.Unit == nil {
-		return nil, fmt.Errorf("unable to determine network unit for interface %s",
-			self.Interface.Name)
-	}
-
 	dropinName := strings.TrimSuffix(netdev.Unit.Name, ".netdev")
 	return self.Unit.NewDropin(dropinName)
 }
@@ -89,26 +66,30 @@ func getNetworkUnit(intf *Interface) (*Unit, error) {
 		return nil, err
 	}
 
-	unit, err := NewUnit(networkFile)
-	return unit, err
+	if networkFile == "" {
+		return nil, fmt.Errorf("there is no network file for interface \"%s\"", intf.Name)
+	}
+
+	if _, err := os.Stat(networkFile); err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("the network file for interface \"%s\" does not exist: %s", intf.Name, networkFile)
+		}
+		return nil, err
+	}
+
+	return NewUnit(networkFile)
 }
 
-func NetworkFromIntf(intfName string) *Network {
-	if intfName == "" {
-		return nil
+func NetworkFromIntf(intfName string) (*Network, error) {
+	intf := NewInterface(intfName)
+	if intf.NetIf == nil {
+		return nil, fmt.Errorf("the interface \"%s\" does not exist", intfName)
 	}
 
-	if network, ok := intfNetwork[intfName]; ok {
-		return network
+	unit, err := getNetworkUnit(intf)
+	if err != nil {
+		return nil, err
 	}
 
-	var newNetwork Network
-
-	newNetwork.Interface = NewInterface(intfName)
-	if newNetwork.Interface.NetIf != nil {
-		newNetwork.Unit, _ = getNetworkUnit(newNetwork.Interface)
-	}
-
-	intfNetwork[intfName] = &newNetwork
-	return intfNetwork[intfName]
+	return &Network{Interface: intf, Unit: unit}, nil
 }
