@@ -4,12 +4,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"golang.org/x/sys/unix"
 	"os"
 	"runtime/debug"
 )
-
-var IsATTY bool
 
 type Command struct {
 	Name  string
@@ -23,12 +20,6 @@ var commands = []*Command{
 	cmdEnable,
 	cmdDisable,
 	cmdRename,
-}
-
-func init() {
-	// HACK unix (Linux?) only
-	_, err := unix.IoctlGetTermios(int(os.Stdout.Fd()), unix.TCGETS)
-	IsATTY = err == nil
 }
 
 func main() {
