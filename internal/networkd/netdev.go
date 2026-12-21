@@ -209,22 +209,14 @@ func (self *NetDev) load() {
 }
 
 func (self *NetDev) applyConfig(unit *Unit) {
-	section := unit.File.Section("NetDev")
-
-	var keys = []string{"Name", "Kind", "Description"}
-
-	for _, key := range keys {
-		if section.HasKey(key) {
-			value := section.Key(key).String()
-			switch key {
-			case "Name":
-				self.Name = value
-			case "Kind":
-				self.Kind = value
-			case "Description":
-				self.Description = value
-			}
-		}
+	if value, ok := unit.Get("NetDev", "Name"); ok {
+		self.Name = value
+	}
+	if value, ok := unit.Get("NetDev", "Kind"); ok {
+		self.Kind = value
+	}
+	if value, ok := unit.Get("NetDev", "Description"); ok {
+		self.Description = value
 	}
 }
 
@@ -235,7 +227,7 @@ func (self *NetDev) findNetworkDropin(network *Network) *Unit {
 
 	var dropin *Unit
 	for unit := range network.Unit.DropinUnits() {
-		match := unit.Get("Match", "Name")
+		match, _ := unit.Get("Match", "Name")
 		for _, name := range strings.Split(match, " ") {
 			if name == self.Name {
 				dropin = unit

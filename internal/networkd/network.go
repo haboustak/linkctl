@@ -25,9 +25,7 @@ func (self *Network) UpdateNetDev(netdev *NetDev) error {
 			return fmt.Errorf("unable to remove the parent unit: %w", err)
 		}
 	case LinkEnabled:
-		dropinUnit.File.NewSection("Network")
-		dropinUnit.File.Section("Network").NewKey("VLAN", netdev.Name)
-		if err := dropinUnit.Save(); err != nil {
+		if err := dropinUnit.Set("Network", "VLAN", netdev.Name); err != nil {
 			return fmt.Errorf("unable to update the parent unit: %w", err)
 		}
 	}

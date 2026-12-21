@@ -12,7 +12,7 @@ import (
 type Unit struct {
 	Path string
 	Name string
-	File *ini.File
+	file *ini.File
 }
 
 func (self *Unit) Delete() error {
@@ -37,8 +37,8 @@ func (self *Unit) DeleteIfEmpty() error {
 }
 
 func (self *Unit) IsEmpty() bool {
-	for _, section := range self.File.Sections() {
-		if !SectionEmpty(section) {
+	for _, section := range self.file.Sections() {
+		if !sectionEmpty(section) {
 			return false
 		}
 	}
@@ -52,16 +52,16 @@ func (self *Unit) Save() error {
 		return err
 	}
 
-	return self.File.SaveTo(self.Path)
+	return self.file.SaveTo(self.Path)
 }
 
-func SectionEmpty(section *ini.Section) bool {
+func sectionEmpty(section *ini.Section) bool {
 	if len(section.Keys()) > 0 {
 		return false
 	}
 
 	for _, child := range section.ChildSections() {
-		if !SectionEmpty(child) {
+		if !sectionEmpty(child) {
 			return false
 		}
 	}
@@ -91,7 +91,7 @@ func NewUnit(path string) (*Unit, error) {
 
 		iniFile = ini.Empty()
 	}
-	unit.File = iniFile
+	unit.file = iniFile
 
 	return &unit, nil
 }
@@ -144,37 +144,37 @@ func (self *Unit) ContainsValue(section string, key string, value string) bool {
 }
 
 func (self *Unit) Set(section string, key string, value string) error {
-	if value == "" {
-		return self.Remove(section, key)
-	}
-
-	s := self.File.Section(section)
+	s := self.file.Section(section)
 	s.NewKey(key, value)
 	return self.Save()
 }
 
-func (self *Unit) Get(section string, key string) string {
-	s := self.File.Section(section)
+func (self *Unit) Get(section string, key string) (string, bool) {
+	s := self.file.Section(section)
 	if s == nil || !s.HasKey(key) {
-		return ""
+		return "", false
 	}
 
-	return s.Key(key).String()
+	return s.Key(key).String(), true
 }
 
 func (self *Unit) GetValues(section string, key string) []string {
-	if value := self.Get(section, key); value != "" {
-		return strings.Split(self.Get(section, key), " ")
+	if value, _ := self.Get(section, key); value != "" {
+		return strings.Split(value, " ")
 	}
 	return []string{}
 }
 
 func (self *Unit) SetValues(section string, key string, values []string) error {
+	if len(values) == 0 {
+		return self.Remove(section, key)
+	}
+
 	return self.Set(section, key, strings.Join(values, " "))
 }
 
 func (self *Unit) Remove(section string, key string) error {
-	s := self.File.Section(section)
+	s := self.file.Section(section)
 	if s == nil {
 		return nil
 	}
@@ -194,16 +194,13 @@ func (self *Unit) Remove(section string, key string) error {
 }
 
 func (self *Unit) Replace(section string, key string, old string, value string) error {
-	values := self.GetValues(section, key)
-	update := make([]string, len(values)+1)
-	kept := 0
-	for _, v := range values {
+	var update []string
+	for _, v := range self.GetValues(section, key) {
 		if v != old && v != value {
-			update[kept] = v
-			kept += 1
+			update = append(update, v)
 		}
 	}
-	update[kept] = value
+	update = append(update, value)
 	return self.SetValues(section, key, update)
 }
 
@@ -219,13 +216,10 @@ func (self *Unit) Include(section string, key string, value string) error {
 }
 
 func (self *Unit) Exclude(section string, key string, value string) error {
-	values := self.GetValues(section, key)
-	update := make([]string, len(values))
-	kept := 0
-	for _, v := range values {
+	var update []string
+	for _, v := range self.GetValues(section, key) {
 		if v != value {
-			update[kept] = v
-			kept += 1
+			update = append(update, v)
 		}
 	}
 
