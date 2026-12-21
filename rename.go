@@ -14,7 +14,7 @@ var cmdRename = &Command{
 	Usage: `Usage:
     linkctl [-h] rename LINK [NEWNAME]
 
-Enable a netdev link
+Rename a netdev link
 
 Arguments:
     LINK        name of the link to rename
