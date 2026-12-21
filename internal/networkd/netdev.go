@@ -94,7 +94,7 @@ func (self *NetDev) Disable() error {
 // name in its unit file.
 func (self *NetDev) Rename(newName string) error {
 	if newName != "" {
-		if _, ok := GetNetDev(newName); ok {
+		if _, err := NetDevByName(newName); err == nil {
 			return fmt.Errorf("a link with the name %s already exists", newName)
 		}
 
@@ -326,9 +326,13 @@ func ListNetDev(listAll bool) []*NetDev {
 	return values
 }
 
-func GetNetDev(linkName string) (*NetDev, bool) {
+func NetDevByName(linkName string) (*NetDev, error) {
 	loadNetDevs()
 
 	link, ok := netdevs[linkName]
-	return link, ok
+	if !ok {
+		return nil, fmt.Errorf("no link with the name %s", linkName)
+	}
+
+	return link, nil
 }

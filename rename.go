@@ -35,9 +35,9 @@ func rename(self *Command) error {
 	}
 	oldName := args[0]
 
-	netdev, ok := networkd.GetNetDev(oldName)
-	if !ok {
-		return fmt.Errorf("no link with the name %s", oldName)
+	netdev, err := networkd.NetDevByName(oldName)
+	if err != nil {
+		return err
 	}
 
 	newName := ""
