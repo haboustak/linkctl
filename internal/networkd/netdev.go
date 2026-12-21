@@ -156,19 +156,13 @@ func (self *NetDev) Rename(newName string) error {
 
 	deleteErr := self.Interface.Delete()
 
-	if err := self.Reload(); err != nil {
-		return err
-	}
+	self.load()
 
 	if err := parent.UpdateNetDev(self); err != nil {
 		return err
 	}
 
 	return deleteErr
-}
-
-func (self *NetDev) Reload() error {
-	return self.loadUnit()
 }
 
 func (self *NetDev) parentNetwork() (*Network, error) {
@@ -199,14 +193,17 @@ func (self *NetDev) parseUnitName() (string, error) {
 	return intfName, nil
 }
 
-func (self *NetDev) loadUnit() error {
+func (self *NetDev) load() {
 	self.applyConfig(self.Unit)
 
-	if err := self.applyDropinConfigs(); err != nil {
-		return err
-	}
+	for unit := range self.Unit.DropinUnits() {
+		origName := self.Name
+		self.applyConfig(unit)
 
-	return nil
+		if self.Name != origName {
+			self.RenameUnit = unit
+		}
+	}
 }
 
 func (self *NetDev) applyConfig(unit *Unit) {
@@ -228,23 +225,6 @@ func (self *NetDev) applyConfig(unit *Unit) {
 			}
 		}
 	}
-}
-
-func (self *NetDev) applyDropinConfigs() error {
-	if self.Unit == nil {
-		return nil
-	}
-
-	for unit := range self.Unit.DropinUnits() {
-		origName := self.Name
-		self.applyConfig(unit)
-
-		if self.Name != origName {
-			self.RenameUnit = unit
-		}
-	}
-
-	return nil
 }
 
 func (self *NetDev) findNetworkDropin(network *Network) *Unit {
@@ -275,9 +255,7 @@ func NewNetDev(path string, linkType LinkType) (*NetDev, error) {
 	}
 	netdev.Unit = unit
 
-	if err := netdev.loadUnit(); err != nil {
-		return nil, err
-	}
+	netdev.load()
 
 	netdev.Status = LinkDisabled
 	if linkType == EnabledLink {
