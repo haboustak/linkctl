@@ -2,15 +2,13 @@ package networkd
 
 import (
 	"fmt"
-	"net"
 	"os/exec"
 
 	"github.com/haboustak/linkctl/internal/command"
 )
 
 type Interface struct {
-	Name  string
-	NetIf *net.Interface
+	Name string
 }
 
 func (self *Interface) Delete() error {
@@ -27,13 +25,5 @@ func (self *Interface) Delete() error {
 }
 
 func NewInterface(name string) *Interface {
-	intf := Interface{Name: name}
-
-	netif, err := net.InterfaceByName(name)
-	if err == nil {
-		// TODO log
-		intf.NetIf = netif
-	}
-
-	return &intf
+	return &Interface{Name: name}
 }

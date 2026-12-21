@@ -40,7 +40,7 @@ func disable(self *Command) error {
 	}
 
 	if err := netdev.Disable(); err != nil {
-		return err
+		return fmt.Errorf("disable %s failed: %w", args[0], err)
 	}
 
 	if err := networkd.Restart(); err != nil {

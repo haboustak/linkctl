@@ -1,21 +1,18 @@
 package networkd
 
 import (
-	"bufio"
+	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"strings"
+
+	"github.com/haboustak/linkctl/internal/command"
 )
 
 type Network struct {
 	Interface *Interface
 	Unit      *Unit
-}
-
-var intfNetwork map[string]*Network
-
-func init() {
-	intfNetwork = make(map[string]*Network)
 }
 
 func (self *Network) UpdateNetDev(netdev *NetDev) error {
@@ -27,15 +24,13 @@ func (self *Network) UpdateNetDev(netdev *NetDev) error {
 	switch netdev.Status {
 	case LinkDisabled:
 		if err := dropinUnit.Delete(); err != nil {
-			return fmt.Errorf("failed to remove parent unit %s: %w",
-				dropinUnit.Path, err)
+			return fmt.Errorf("unable to remove the parent unit: %w", err)
 		}
 	case LinkEnabled:
 		dropinUnit.File.NewSection("Network")
 		dropinUnit.File.Section("Network").NewKey("VLAN", netdev.Name)
 		if err := dropinUnit.Save(); err != nil {
-			return fmt.Errorf("failed to update parent unit %s: %w",
-				dropinUnit.Path, err)
+			return fmt.Errorf("unable to update the parent unit: %w", err)
 		}
 	}
 
@@ -43,72 +38,53 @@ func (self *Network) UpdateNetDev(netdev *NetDev) error {
 }
 
 func (self *Network) DropinForNetDev(netdev *NetDev) (*Unit, error) {
-	if self.Interface.NetIf == nil {
-		if self.Interface.Name != "" {
-			return nil, fmt.Errorf("there is no interface \"%s\" for link %s (%s)",
-				self.Interface.Name, netdev.Name, netdev.Unit.Name)
-		}
-		return nil, fmt.Errorf(
-			"unable to determine the parent interface for link %s (%s)",
-			netdev.Name, netdev.Unit.Name)
-	}
-
-	if self.Unit == nil {
-		return nil, fmt.Errorf("unable to determine network unit for interface %s",
-			self.Interface.Name)
-	}
-
 	dropinName := strings.TrimSuffix(netdev.Unit.Name, ".netdev")
 	return self.Unit.NewDropin(dropinName)
 }
 
-func getNetworkUnit(intf *Interface) (*Unit, error) {
-	var networkFile string
+// linkStatus is the partial object returned by "networkctl status --json" with only
+// the fields we're interested in.
+type linkStatus struct {
+	NetworkFile string
+}
 
-	stateFile := fmt.Sprintf("/run/systemd/netif/links/%d", intf.NetIf.Index)
-	file, err := os.Open(stateFile)
+func getNetworkUnit(intf *Interface) (*Unit, error) {
+	// Get the .network file for the interface as identified by networkctl status
+	output, err := command.Output("networkctl", "status", "--json=short", intf.Name)
+	if err != nil {
+		return nil, fmt.Errorf("unable to read the status of interface \"%s\": %w", intf.Name, err)
+	}
+
+	var status linkStatus
+	if err := json.Unmarshal(output, &status); err != nil {
+		return nil, fmt.Errorf("could not parse json output from networkctl status \"%s\": %w", intf.Name, err)
+	}
+	networkFile := status.NetworkFile
+
+	if networkFile == "" {
+		return nil, fmt.Errorf("there is no network file for interface \"%s\"", intf.Name)
+	}
+
+	if _, err := os.Stat(networkFile); err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("the network file for interface \"%s\" does not exist: %s", intf.Name, networkFile)
+		}
+		return nil, err
+	}
+
+	return NewUnit(networkFile)
+}
+
+func NetworkFromIntf(intfName string) (*Network, error) {
+	if _, err := net.InterfaceByName(intfName); err != nil {
+		return nil, fmt.Errorf("the interface \"%s\" does not exist", intfName)
+	}
+	intf := NewInterface(intfName)
+
+	unit, err := getNetworkUnit(intf)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
 
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "NETWORK_FILE") {
-			continue
-		}
-		stateParts := strings.SplitN(line, "=", 2)
-		if len(stateParts) != 2 {
-			return nil, fmt.Errorf("unable to parse state file for %d", intf.NetIf.Index)
-		}
-		networkFile = stateParts[1]
-	}
-
-	if err := scanner.Err(); err != nil {
-		return nil, err
-	}
-
-	unit, err := NewUnit(networkFile)
-	return unit, err
-}
-
-func NetworkFromIntf(intfName string) *Network {
-	if intfName == "" {
-		return nil
-	}
-
-	if network, ok := intfNetwork[intfName]; ok {
-		return network
-	}
-
-	var newNetwork Network
-
-	newNetwork.Interface = NewInterface(intfName)
-	if newNetwork.Interface.NetIf != nil {
-		newNetwork.Unit, _ = getNetworkUnit(newNetwork.Interface)
-	}
-
-	intfNetwork[intfName] = &newNetwork
-	return intfNetwork[intfName]
+	return &Network{Interface: intf, Unit: unit}, nil
 }
