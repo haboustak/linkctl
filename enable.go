@@ -31,9 +31,9 @@ func enable(self *Command) error {
 		return fmt.Errorf("unexpected argument %s", args[1])
 	}
 
-	netdev, ok := networkd.GetNetDev(args[0])
-	if !ok {
-		return fmt.Errorf("no link with the name %s", args[0])
+	netdev, err := networkd.NetDevByName(args[0])
+	if err != nil {
+		return err
 	}
 
 	if err := netdev.Enable(); err != nil {

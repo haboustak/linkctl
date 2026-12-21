@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"net"
 
 	"github.com/haboustak/linkctl/internal/networkd"
 )
@@ -14,7 +13,7 @@ var cmdRename = &Command{
 	Usage: `Usage:
     linkctl [-h] rename LINK [NEWNAME]
 
-Enable a netdev link
+Rename a netdev link
 
 Arguments:
     LINK        name of the link to rename
@@ -24,22 +23,6 @@ Arguments:
 Options:
     -h          show this help
 `,
-}
-
-func clearName(netdev *networkd.NetDev) error {
-	return netdev.ResetName()
-}
-
-func setName(netdev *networkd.NetDev, name string) error {
-	if _, ok := networkd.GetNetDev(name); ok {
-		return fmt.Errorf("a link with the name %s already exists", name)
-	}
-
-	if _, err := net.InterfaceByName(name); err == nil {
-		return fmt.Errorf("a link with the name %s already exists", name)
-	}
-
-	return netdev.Rename(name)
 }
 
 func rename(self *Command) error {
@@ -52,16 +35,17 @@ func rename(self *Command) error {
 	}
 	oldName := args[0]
 
-	netdev, ok := networkd.GetNetDev(oldName)
-	if !ok {
-		return fmt.Errorf("no link with the name %s", oldName)
+	netdev, err := networkd.NetDevByName(oldName)
+	if err != nil {
+		return err
 	}
 
-	if len(args) < 2 {
-		if err := clearName(netdev); err != nil {
-			return fmt.Errorf("rename %s failed: %w", oldName, err)
-		}
-	} else if err := setName(netdev, args[1]); err != nil {
+	newName := ""
+	if len(args) > 1 {
+		newName = args[1]
+	}
+
+	if err := netdev.Rename(newName); err != nil {
 		return fmt.Errorf("rename %s failed: %w", oldName, err)
 	}
 

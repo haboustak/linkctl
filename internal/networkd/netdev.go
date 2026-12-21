@@ -15,21 +15,14 @@ type NetDev struct {
 	Unit        *Unit
 	Status      LinkStatus
 	RenameUnit  *Unit
-	Interface   *Interface
 }
 
 type LinkStatus string
-type LinkType string
 
 const (
-	LinkEnabled     = "enabled"
-	LinkDisabled    = "disabled"
-	LinkUserDefined = "user-defined"
-)
-
-const (
-	EnabledLink   LinkType = "enabled"
-	AvailableLink LinkType = "available"
+	LinkEnabled     LinkStatus = "enabled"
+	LinkDisabled    LinkStatus = "disabled"
+	LinkUserDefined LinkStatus = "user-defined"
 )
 
 var netdevs map[string]*NetDev
@@ -47,9 +40,7 @@ func (self *NetDev) Enable() error {
 		return err
 	}
 
-	self.Status = LinkEnabled
-
-	if err := parent.UpdateNetDev(self); err != nil {
+	if err := self.addToParent(parent); err != nil {
 		return err
 	}
 
@@ -57,8 +48,11 @@ func (self *NetDev) Enable() error {
 		"/etc/systemd/network/%s",
 		self.Unit.Name)
 	if err := os.Symlink(self.Unit.Path, linkedName); err != nil {
+		self.removeFromParent(parent)
 		return fmt.Errorf("unable to create the unit symlink: %w", err)
 	}
+
+	self.Status = LinkEnabled
 
 	return nil
 }
@@ -76,9 +70,7 @@ func (self *NetDev) Disable() error {
 		return err
 	}
 
-	self.Status = LinkDisabled
-
-	if err := parent.UpdateNetDev(self); err != nil {
+	if err := self.removeFromParent(parent); err != nil {
 		return err
 	}
 
@@ -86,99 +78,157 @@ func (self *NetDev) Disable() error {
 		return err
 	}
 
-	return self.Interface.Delete()
+	self.Status = LinkDisabled
+
+	return deleteLink(self.Name)
 }
 
+// Rename changes the name of the link. An empty name resets the link to the
+// name in its unit file.
 func (self *NetDev) Rename(newName string) error {
-	parent, err := self.parentNetwork()
+	if newName != "" {
+		if _, err := NetDevByName(newName); err == nil {
+			return fmt.Errorf("a link with the name %s already exists", newName)
+		}
+
+		exists, err := linkExists(newName)
+		if err != nil {
+			return err
+		}
+		if exists {
+			return fmt.Errorf("a link with the name %s already exists", newName)
+		}
+	}
+
+	var parent *Unit
+	if self.Status == LinkEnabled {
+		unit, err := self.parentNetwork()
+		if err != nil {
+			return err
+		}
+		parent = unit
+	}
+
+	network, err := self.network()
 	if err != nil {
 		return err
 	}
-
-	network, _ := NetworkFromIntf(self.Name)
 	renameNetworkUnit := self.findNetworkDropin(network)
 
-	if self.RenameUnit == nil {
-		unit, err := self.Unit.NewDropin("name")
-		if err != nil {
-			return fmt.Errorf("unable to read the drop-in for unit %s: %w", self.Unit.Path, err)
+	if newName == "" {
+		if self.RenameUnit != nil {
+			self.RenameUnit.Remove("NetDev", "Name")
+			if err := saveOrDelete(self.RenameUnit); err != nil {
+				return err
+			}
 		}
-		self.RenameUnit = unit
-	}
 
-	if network != nil && renameNetworkUnit == nil {
-		// We only need to extend the network config if it matches this netdev by name
-		if network.Unit.ContainsValue("Match", "Name", self.Name) {
-			unit, err := network.Unit.NewDropin("name")
+		if renameNetworkUnit != nil {
+			if err := renameNetworkUnit.Exclude("Match", "Name", self.Name); err != nil {
+				return err
+			}
+			if err := saveOrDelete(renameNetworkUnit); err != nil {
+				return err
+			}
+		}
+	} else {
+		if self.RenameUnit == nil {
+			unit, err := self.Unit.NewDropin("name")
 			if err != nil {
-				return fmt.Errorf("unable to read the drop-in for unit %s: %w", network.Unit.Path, err)
+				return fmt.Errorf("unable to read the drop-in for unit %s: %w", self.Unit.Path, err)
+			}
+			self.RenameUnit = unit
+		}
+
+		if err := self.RenameUnit.Set("NetDev", "Name", newName); err != nil {
+			return err
+		}
+		if err := self.RenameUnit.Save(); err != nil {
+			return fmt.Errorf("unable to save the drop-in: %w", err)
+		}
+
+		if renameNetworkUnit != nil {
+			if err := renameNetworkUnit.Replace("Match", "Name", self.Name, newName); err != nil {
+				return err
+			}
+		} else if network != nil && network.ContainsValue("Match", "Name", self.Name) {
+			// We only need to extend the network config if it matches this netdev by name
+			unit, err := network.NewDropin("name")
+			if err != nil {
+				return fmt.Errorf("unable to read the drop-in for unit %s: %w", network.Path, err)
+			}
+			if err := unit.Include("Match", "Name", newName); err != nil {
+				return err
 			}
 			renameNetworkUnit = unit
 		}
-	}
 
-	if err := self.RenameUnit.Set("NetDev", "Name", newName); err != nil {
-		return fmt.Errorf("unable to save the drop-in: %w", err)
-	}
-
-	if renameNetworkUnit != nil {
-		if err := renameNetworkUnit.Replace("Match", "Name", self.Name, newName); err != nil {
-			return fmt.Errorf("unable to save the drop-in: %w", err)
+		if renameNetworkUnit != nil {
+			if err := renameNetworkUnit.Save(); err != nil {
+				return fmt.Errorf("unable to save the drop-in: %w", err)
+			}
 		}
 	}
 
-	deleteErr := self.Interface.Delete()
+	deleteErr := deleteLink(self.Name)
 
-	if err := self.Reload(); err != nil {
-		return err
-	}
+	self.load()
 
-	if err := parent.UpdateNetDev(self); err != nil {
-		return err
+	if parent != nil {
+		if err := self.addToParent(parent); err != nil {
+			return err
+		}
 	}
 
 	return deleteErr
 }
 
-func (self *NetDev) ResetName() error {
-	parent, err := self.parentNetwork()
+func (self *NetDev) addToParent(parent *Unit) error {
+	dropin, err := parent.NewDropin(strings.TrimSuffix(self.Unit.Name, ".netdev"))
 	if err != nil {
 		return err
 	}
 
-	network, _ := NetworkFromIntf(self.Name)
-	renameNetworkUnit := self.findNetworkDropin(network)
-
-	if self.RenameUnit != nil {
-		if err := self.RenameUnit.Remove("NetDev", "Name"); err != nil {
-			return err
-		}
+	if err := dropin.Set("Network", "VLAN", self.Name); err != nil {
+		return fmt.Errorf("unable to update the parent unit: %w", err)
+	}
+	if err := dropin.Save(); err != nil {
+		return fmt.Errorf("unable to update the parent unit: %w", err)
 	}
 
-	if renameNetworkUnit != nil {
-		if err := renameNetworkUnit.Exclude("Match", "Name", self.Name); err != nil {
-			return err
-		}
-	}
+	return nil
+}
 
-	deleteErr := self.Interface.Delete()
-
-	if err := self.Reload(); err != nil {
+func (self *NetDev) removeFromParent(parent *Unit) error {
+	dropin, err := parent.NewDropin(strings.TrimSuffix(self.Unit.Name, ".netdev"))
+	if err != nil {
 		return err
 	}
 
-	if err := parent.UpdateNetDev(self); err != nil {
-		return err
+	if err := dropin.Delete(); err != nil {
+		return fmt.Errorf("unable to remove the parent unit: %w", err)
 	}
 
-	return deleteErr
+	return nil
 }
 
-func (self *NetDev) Reload() error {
-	return self.loadUnit()
+// Get a Unit for the network applied to the link, or nil when the link has no
+// interface or no network.
+func (self *NetDev) network() (*Unit, error) {
+	exists, err := linkExists(self.Name)
+	if err != nil || !exists {
+		return nil, err
+	}
+
+	path, err := networkFile(self.Name)
+	if err != nil || path == "" {
+		return nil, err
+	}
+
+	return NewUnit(path)
 }
 
-func (self *NetDev) parentNetwork() (*Network, error) {
+func (self *NetDev) parentNetwork() (*Unit, error) {
 	intfName, err := self.parseUnitName()
 	if err != nil {
 		return nil, err
@@ -206,43 +256,11 @@ func (self *NetDev) parseUnitName() (string, error) {
 	return intfName, nil
 }
 
-func (self *NetDev) loadUnit() error {
+func (self *NetDev) load() {
+	self.RenameUnit = nil
 	self.applyConfig(self.Unit)
 
-	if err := self.applyDropinConfigs(); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func (self *NetDev) applyConfig(unit *Unit) {
-	section := unit.File.Section("NetDev")
-
-	var keys = []string{"Name", "Kind", "Description"}
-
-	for _, key := range keys {
-		if section.HasKey(key) {
-			value := section.Key(key).String()
-			switch key {
-			case "Name":
-				self.Name = value
-				self.Interface = NewInterface(self.Name)
-			case "Kind":
-				self.Kind = value
-			case "Description":
-				self.Description = value
-			}
-		}
-	}
-}
-
-func (self *NetDev) applyDropinConfigs() error {
-	if self.Unit == nil {
-		return nil
-	}
-
-	for unit := range self.Unit.DropinUnits() {
+	for _, unit := range self.Unit.Dropins() {
 		origName := self.Name
 		self.applyConfig(unit)
 
@@ -250,31 +268,45 @@ func (self *NetDev) applyDropinConfigs() error {
 			self.RenameUnit = unit
 		}
 	}
-
-	return nil
 }
 
-func (self *NetDev) findNetworkDropin(network *Network) *Unit {
+func saveOrDelete(unit *Unit) error {
+	if unit.IsEmpty() {
+		return unit.Delete()
+	}
+
+	return unit.Save()
+}
+
+func (self *NetDev) applyConfig(unit *Unit) {
+	if value, ok := unit.Get("NetDev", "Name"); ok {
+		self.Name = value
+	}
+	if value, ok := unit.Get("NetDev", "Kind"); ok {
+		self.Kind = value
+	}
+	if value, ok := unit.Get("NetDev", "Description"); ok {
+		self.Description = value
+	}
+}
+
+func (self *NetDev) findNetworkDropin(network *Unit) *Unit {
 	if network == nil {
 		return nil
 	}
 
 	var dropin *Unit
-	for unit := range network.Unit.DropinUnits() {
-		match := unit.Get("Match", "Name")
-		for _, name := range strings.Split(match, " ") {
-			if name == self.Name {
-				dropin = unit
-				break
-			}
+	for _, unit := range network.Dropins() {
+		if unit.ContainsValue("Match", "Name", self.Name) {
+			dropin = unit
 		}
 	}
 
 	return dropin
 }
 
-func NewNetDev(path string, linkType LinkType) (*NetDev, error) {
-	var netdev NetDev
+func NewNetDev(path string) (*NetDev, error) {
+	netdev := NetDev{Status: LinkDisabled}
 
 	unit, err := NewUnit(path)
 	if err != nil {
@@ -282,32 +314,27 @@ func NewNetDev(path string, linkType LinkType) (*NetDev, error) {
 	}
 	netdev.Unit = unit
 
-	if err := netdev.loadUnit(); err != nil {
-		return nil, err
-	}
+	netdev.load()
 
-	netdev.Status = LinkDisabled
-	if linkType == EnabledLink {
-		fileInfo, err := os.Lstat(path)
-		if err != nil {
-			return nil, err
-		}
-
-		if fileInfo.Mode()&os.ModeSymlink == os.ModeSymlink {
-			netdev.Status = LinkEnabled
-		} else {
-			netdev.Status = LinkUserDefined
-		}
+	if netdev.Name == "" {
+		return nil, fmt.Errorf("there is no Name in the [NetDev] section")
 	}
 
 	return &netdev, nil
 }
 
+func isSymlink(path string) bool {
+	fileInfo, err := os.Lstat(path)
+	return err == nil && fileInfo.Mode()&os.ModeSymlink != 0
+}
+
 func loadNetDevs() {
-	linkTypes := [2]LinkType{EnabledLink, AvailableLink}
-	configPaths := map[LinkType][]string{
-		EnabledLink:   []string{"/etc/systemd/network/*.netdev"},
-		AvailableLink: []string{"/etc/linkctl/user/*.netdev", "/etc/linkctl/system/*.netdev", "/etc/systemd/network/netdev.available/*.netdev"},
+	const networkdUnits = "/etc/systemd/network/*.netdev"
+	patterns := []string{
+		networkdUnits,
+		"/etc/linkctl/user/*.netdev",
+		"/etc/linkctl/system/*.netdev",
+		"/etc/systemd/network/netdev.available/*.netdev",
 	}
 
 	if netdevs != nil {
@@ -315,23 +342,27 @@ func loadNetDevs() {
 	}
 
 	netdevs = make(map[string]*NetDev)
-	for _, linkType := range linkTypes {
-		for _, path := range configPaths[linkType] {
-			files, err := filepath.Glob(path)
-			if err != nil {
-				panic(err)
-			}
+	for _, pattern := range patterns {
+		files, err := filepath.Glob(pattern)
+		if err != nil {
+			panic(err)
+		}
 
-			for _, file := range files {
-				netdev, err := NewNetDev(file, linkType)
-				if err != nil {
-					fmt.Fprintf(os.Stderr, "WARN: Failed to load netdev unit %s: %v\n", file, err)
-					continue
+		for _, file := range files {
+			netdev, err := NewNetDev(file)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "WARN: Failed to load netdev unit %s: %v\n", file, err)
+				continue
+			}
+			if pattern == networkdUnits {
+				netdev.Status = LinkUserDefined
+				if isSymlink(file) {
+					netdev.Status = LinkEnabled
 				}
-				_, exist := netdevs[netdev.Name]
-				if !exist {
-					netdevs[netdev.Name] = netdev
-				}
+			}
+			_, exist := netdevs[netdev.Name]
+			if !exist {
+				netdevs[netdev.Name] = netdev
 			}
 		}
 	}
@@ -355,9 +386,13 @@ func ListNetDev(listAll bool) []*NetDev {
 	return values
 }
 
-func GetNetDev(linkName string) (*NetDev, bool) {
+func NetDevByName(linkName string) (*NetDev, error) {
 	loadNetDevs()
 
 	link, ok := netdevs[linkName]
-	return link, ok
+	if !ok {
+		return nil, fmt.Errorf("no link with the name %s", linkName)
+	}
+
+	return link, nil
 }

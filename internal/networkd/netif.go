@@ -2,28 +2,38 @@ package networkd
 
 import (
 	"fmt"
-	"os/exec"
+	"net"
 
 	"github.com/haboustak/linkctl/internal/command"
 )
 
-type Interface struct {
-	Name string
+func linkExists(name string) (bool, error) {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return false, fmt.Errorf("unable to list the network interfaces: %w", err)
+	}
+
+	for _, intf := range interfaces {
+		if intf.Name == name {
+			return true, nil
+		}
+	}
+
+	return false, nil
 }
 
-func (self *Interface) Delete() error {
-	cmd := exec.Command("ip", "link", "show", self.Name)
-	if err := cmd.Run(); err != nil {
+func deleteLink(name string) error {
+	exists, err := linkExists(name)
+	if err != nil {
+		return err
+	}
+	if !exists {
 		return nil
 	}
 
-	if err := command.Run("ip", "link", "del", self.Name); err != nil {
-		return fmt.Errorf("unable to delete link %s: %w", self.Name, err)
+	if err := command.Run("ip", "link", "del", name); err != nil {
+		return fmt.Errorf("unable to delete link %s: %w", name, err)
 	}
 
 	return nil
-}
-
-func NewInterface(name string) *Interface {
-	return &Interface{Name: name}
 }

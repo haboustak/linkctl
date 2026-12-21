@@ -1,10 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
-	"io"
 	"os"
-	"text/tabwriter"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/haboustak/linkctl/internal/networkd"
 )
@@ -12,6 +13,11 @@ import (
 var (
 	showAll   bool
 	terseMode bool
+)
+
+const (
+	minColumnWidth = 16
+	columnPadding  = 4
 )
 
 var cmdList = &Command{
@@ -34,22 +40,19 @@ func init() {
 	cmdList.Flags.BoolVar(&terseMode, "t", false, "only print link names")
 }
 
-func ansiPad(status string) string {
-	return fmt.Sprintf("%s\x1B[%16dm", status, 0)
+func isTerminal(file *os.File) bool {
+	_, err := unix.IoctlGetTermios(int(file.Fd()), unix.TCGETS)
+	return err == nil
 }
 
-func ansiColorStatus(status networkd.LinkStatus) string {
-	if !IsATTY {
-		return string(status)
-	}
-
-	switch status {
+func colorStatus(status string) string {
+	switch networkd.LinkStatus(status) {
 	case networkd.LinkEnabled:
-		return fmt.Sprintf("\x1B[0;1;32m%s\x1B[0000000m", status)
+		return "\x1B[0;1;32m" + status + "\x1B[0m"
 	case networkd.LinkUserDefined:
-		return fmt.Sprintf("\x1B[0;1;38;5;185m%s\x1B[0m", status)
+		return "\x1B[0;1;38;5;185m" + status + "\x1B[0m"
 	default:
-		return ansiPad(string(status))
+		return status
 	}
 }
 
@@ -59,28 +62,44 @@ func list(self *Command) error {
 	}
 
 	links := networkd.ListNetDev(showAll)
-	if links == nil {
+	if len(links) == 0 {
 		return nil
 	}
 
-	w := tabwriter.NewWriter(os.Stdout, 16, 3, 4, ' ', tabwriter.TabIndent)
-	if !terseMode {
-		fmt.Fprintf(w, "NAME\tTYPE\t%s\tDESCRIPTION\t\n", ansiPad("STATUS"))
+	w := bufio.NewWriter(os.Stdout)
+	if terseMode {
+		for _, link := range links {
+			fmt.Fprintln(w, link.Name)
+		}
+		return w.Flush()
 	}
 
+	rows := [][]string{{"NAME", "TYPE", "STATUS", "DESCRIPTION"}}
 	for _, link := range links {
-		printLink(w, link)
+		rows = append(rows, []string{link.Name, link.Kind, string(link.Status), link.Description})
+	}
+
+	widths := []int{minColumnWidth, minColumnWidth, minColumnWidth}
+	for _, row := range rows {
+		for i := range widths {
+			if width := len(row[i]) + columnPadding; width > widths[i] {
+				widths[i] = width
+			}
+		}
+	}
+
+	color := isTerminal(os.Stdout)
+	for i, row := range rows {
+		status := row[2]
+		if color && i > 0 {
+			status = colorStatus(status)
+		}
+		fmt.Fprintf(w, "%-*s%-*s%s%*s%s\n",
+			widths[0], row[0],
+			widths[1], row[1],
+			status, widths[2]-len(row[2]), "",
+			row[3])
 	}
 
 	return w.Flush()
-}
-func printLink(w io.Writer, link *networkd.NetDev) {
-	if terseMode {
-		fmt.Fprintln(w, link.Name)
-	} else {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t\n",
-			link.Name, link.Kind,
-			ansiColorStatus(link.Status),
-			link.Description)
-	}
 }
