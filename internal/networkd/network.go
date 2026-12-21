@@ -1,10 +1,13 @@
 package networkd
 
 import (
-	"bufio"
+	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"strings"
+
+	"github.com/haboustak/linkctl/internal/command"
 )
 
 type Network struct {
@@ -39,32 +42,24 @@ func (self *Network) DropinForNetDev(netdev *NetDev) (*Unit, error) {
 	return self.Unit.NewDropin(dropinName)
 }
 
+// linkStatus is the partial object returned by "networkctl status --json" with only
+// the fields we're interested in.
+type linkStatus struct {
+	NetworkFile string
+}
+
 func getNetworkUnit(intf *Interface) (*Unit, error) {
-	var networkFile string
-
-	stateFile := fmt.Sprintf("/run/systemd/netif/links/%d", intf.NetIf.Index)
-	file, err := os.Open(stateFile)
+	// Get the .network file for the interface as identified by networkctl status
+	output, err := command.Output("networkctl", "status", "--json=short", intf.Name)
 	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "NETWORK_FILE") {
-			continue
-		}
-		stateParts := strings.SplitN(line, "=", 2)
-		if len(stateParts) != 2 {
-			return nil, fmt.Errorf("unable to parse state file for %d", intf.NetIf.Index)
-		}
-		networkFile = stateParts[1]
+		return nil, fmt.Errorf("unable to read the status of interface \"%s\": %w", intf.Name, err)
 	}
 
-	if err := scanner.Err(); err != nil {
-		return nil, err
+	var status linkStatus
+	if err := json.Unmarshal(output, &status); err != nil {
+		return nil, fmt.Errorf("could not parse json output from networkctl status \"%s\": %w", intf.Name, err)
 	}
+	networkFile := status.NetworkFile
 
 	if networkFile == "" {
 		return nil, fmt.Errorf("there is no network file for interface \"%s\"", intf.Name)
@@ -81,10 +76,10 @@ func getNetworkUnit(intf *Interface) (*Unit, error) {
 }
 
 func NetworkFromIntf(intfName string) (*Network, error) {
-	intf := NewInterface(intfName)
-	if intf.NetIf == nil {
+	if _, err := net.InterfaceByName(intfName); err != nil {
 		return nil, fmt.Errorf("the interface \"%s\" does not exist", intfName)
 	}
+	intf := NewInterface(intfName)
 
 	unit, err := getNetworkUnit(intf)
 	if err != nil {
