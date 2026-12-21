@@ -18,17 +18,11 @@ type NetDev struct {
 }
 
 type LinkStatus string
-type LinkType string
 
 const (
-	LinkEnabled     = "enabled"
-	LinkDisabled    = "disabled"
-	LinkUserDefined = "user-defined"
-)
-
-const (
-	EnabledLink   LinkType = "enabled"
-	AvailableLink LinkType = "available"
+	LinkEnabled     LinkStatus = "enabled"
+	LinkDisabled    LinkStatus = "disabled"
+	LinkUserDefined LinkStatus = "user-defined"
 )
 
 var netdevs map[string]*NetDev
@@ -263,6 +257,7 @@ func (self *NetDev) parseUnitName() (string, error) {
 }
 
 func (self *NetDev) load() {
+	self.RenameUnit = nil
 	self.applyConfig(self.Unit)
 
 	for _, unit := range self.Unit.Dropins() {
@@ -310,8 +305,8 @@ func (self *NetDev) findNetworkDropin(network *Unit) *Unit {
 	return dropin
 }
 
-func NewNetDev(path string, linkType LinkType) (*NetDev, error) {
-	var netdev NetDev
+func NewNetDev(path string) (*NetDev, error) {
+	netdev := NetDev{Status: LinkDisabled}
 
 	unit, err := NewUnit(path)
 	if err != nil {
@@ -325,28 +320,21 @@ func NewNetDev(path string, linkType LinkType) (*NetDev, error) {
 		return nil, fmt.Errorf("there is no Name in the [NetDev] section")
 	}
 
-	netdev.Status = LinkDisabled
-	if linkType == EnabledLink {
-		fileInfo, err := os.Lstat(path)
-		if err != nil {
-			return nil, err
-		}
-
-		if fileInfo.Mode()&os.ModeSymlink == os.ModeSymlink {
-			netdev.Status = LinkEnabled
-		} else {
-			netdev.Status = LinkUserDefined
-		}
-	}
-
 	return &netdev, nil
 }
 
+func isSymlink(path string) bool {
+	fileInfo, err := os.Lstat(path)
+	return err == nil && fileInfo.Mode()&os.ModeSymlink != 0
+}
+
 func loadNetDevs() {
-	linkTypes := [2]LinkType{EnabledLink, AvailableLink}
-	configPaths := map[LinkType][]string{
-		EnabledLink:   []string{"/etc/systemd/network/*.netdev"},
-		AvailableLink: []string{"/etc/linkctl/user/*.netdev", "/etc/linkctl/system/*.netdev", "/etc/systemd/network/netdev.available/*.netdev"},
+	const networkdUnits = "/etc/systemd/network/*.netdev"
+	patterns := []string{
+		networkdUnits,
+		"/etc/linkctl/user/*.netdev",
+		"/etc/linkctl/system/*.netdev",
+		"/etc/systemd/network/netdev.available/*.netdev",
 	}
 
 	if netdevs != nil {
@@ -354,23 +342,27 @@ func loadNetDevs() {
 	}
 
 	netdevs = make(map[string]*NetDev)
-	for _, linkType := range linkTypes {
-		for _, path := range configPaths[linkType] {
-			files, err := filepath.Glob(path)
-			if err != nil {
-				panic(err)
-			}
+	for _, pattern := range patterns {
+		files, err := filepath.Glob(pattern)
+		if err != nil {
+			panic(err)
+		}
 
-			for _, file := range files {
-				netdev, err := NewNetDev(file, linkType)
-				if err != nil {
-					fmt.Fprintf(os.Stderr, "WARN: Failed to load netdev unit %s: %v\n", file, err)
-					continue
+		for _, file := range files {
+			netdev, err := NewNetDev(file)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "WARN: Failed to load netdev unit %s: %v\n", file, err)
+				continue
+			}
+			if pattern == networkdUnits {
+				netdev.Status = LinkUserDefined
+				if isSymlink(file) {
+					netdev.Status = LinkEnabled
 				}
-				_, exist := netdevs[netdev.Name]
-				if !exist {
-					netdevs[netdev.Name] = netdev
-				}
+			}
+			_, exist := netdevs[netdev.Name]
+			if !exist {
+				netdevs[netdev.Name] = netdev
 			}
 		}
 	}

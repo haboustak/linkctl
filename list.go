@@ -46,7 +46,7 @@ func isTerminal(file *os.File) bool {
 }
 
 func colorStatus(status string) string {
-	switch status {
+	switch networkd.LinkStatus(status) {
 	case networkd.LinkEnabled:
 		return "\x1B[0;1;32m" + status + "\x1B[0m"
 	case networkd.LinkUserDefined:
