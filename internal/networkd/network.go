@@ -3,7 +3,6 @@ package networkd
 import (
 	"encoding/json"
 	"fmt"
-	"net"
 	"os"
 	"strings"
 
@@ -11,8 +10,7 @@ import (
 )
 
 type Network struct {
-	Interface *Interface
-	Unit      *Unit
+	Unit *Unit
 }
 
 func (self *Network) UpdateNetDev(netdev *NetDev) error {
@@ -48,26 +46,26 @@ type linkStatus struct {
 	NetworkFile string
 }
 
-func getNetworkUnit(intf *Interface) (*Unit, error) {
+func getNetworkUnit(intfName string) (*Unit, error) {
 	// Get the .network file for the interface as identified by networkctl status
-	output, err := command.Output("networkctl", "status", "--json=short", intf.Name)
+	output, err := command.Output("networkctl", "status", "--json=short", intfName)
 	if err != nil {
-		return nil, fmt.Errorf("unable to read the status of interface \"%s\": %w", intf.Name, err)
+		return nil, fmt.Errorf("unable to read the status of interface \"%s\": %w", intfName, err)
 	}
 
 	var status linkStatus
 	if err := json.Unmarshal(output, &status); err != nil {
-		return nil, fmt.Errorf("could not parse json output from networkctl status \"%s\": %w", intf.Name, err)
+		return nil, fmt.Errorf("could not parse json output from networkctl status \"%s\": %w", intfName, err)
 	}
 	networkFile := status.NetworkFile
 
 	if networkFile == "" {
-		return nil, fmt.Errorf("there is no network file for interface \"%s\"", intf.Name)
+		return nil, fmt.Errorf("there is no network file for interface \"%s\"", intfName)
 	}
 
 	if _, err := os.Stat(networkFile); err != nil {
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("the network file for interface \"%s\" does not exist: %s", intf.Name, networkFile)
+			return nil, fmt.Errorf("the network file for interface \"%s\" does not exist: %s", intfName, networkFile)
 		}
 		return nil, err
 	}
@@ -76,15 +74,18 @@ func getNetworkUnit(intf *Interface) (*Unit, error) {
 }
 
 func NetworkFromIntf(intfName string) (*Network, error) {
-	if _, err := net.InterfaceByName(intfName); err != nil {
+	exists, err := linkExists(intfName)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
 		return nil, fmt.Errorf("the interface \"%s\" does not exist", intfName)
 	}
-	intf := NewInterface(intfName)
 
-	unit, err := getNetworkUnit(intf)
+	unit, err := getNetworkUnit(intfName)
 	if err != nil {
 		return nil, err
 	}
 
-	return &Network{Interface: intf, Unit: unit}, nil
+	return &Network{Unit: unit}, nil
 }

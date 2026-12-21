@@ -2,7 +2,6 @@ package networkd
 
 import (
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -16,7 +15,6 @@ type NetDev struct {
 	Unit        *Unit
 	Status      LinkStatus
 	RenameUnit  *Unit
-	Interface   *Interface
 }
 
 type LinkStatus string
@@ -87,7 +85,7 @@ func (self *NetDev) Disable() error {
 		return err
 	}
 
-	return self.Interface.Delete()
+	return deleteLink(self.Name)
 }
 
 // Rename changes the name of the link. An empty name resets the link to the
@@ -98,7 +96,11 @@ func (self *NetDev) Rename(newName string) error {
 			return fmt.Errorf("a link with the name %s already exists", newName)
 		}
 
-		if _, err := net.InterfaceByName(newName); err == nil {
+		exists, err := linkExists(newName)
+		if err != nil {
+			return err
+		}
+		if exists {
 			return fmt.Errorf("a link with the name %s already exists", newName)
 		}
 	}
@@ -154,7 +156,7 @@ func (self *NetDev) Rename(newName string) error {
 		}
 	}
 
-	deleteErr := self.Interface.Delete()
+	deleteErr := deleteLink(self.Name)
 
 	self.load()
 
@@ -217,7 +219,6 @@ func (self *NetDev) applyConfig(unit *Unit) {
 			switch key {
 			case "Name":
 				self.Name = value
-				self.Interface = NewInterface(self.Name)
 			case "Kind":
 				self.Kind = value
 			case "Description":
@@ -256,6 +257,10 @@ func NewNetDev(path string, linkType LinkType) (*NetDev, error) {
 	netdev.Unit = unit
 
 	netdev.load()
+
+	if netdev.Name == "" {
+		return nil, fmt.Errorf("there is no Name in the [NetDev] section")
+	}
 
 	netdev.Status = LinkDisabled
 	if linkType == EnabledLink {
