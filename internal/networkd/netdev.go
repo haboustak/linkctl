@@ -46,9 +46,7 @@ func (self *NetDev) Enable() error {
 		return err
 	}
 
-	self.Status = LinkEnabled
-
-	if err := self.updateParent(parent); err != nil {
+	if err := self.addToParent(parent); err != nil {
 		return err
 	}
 
@@ -56,8 +54,11 @@ func (self *NetDev) Enable() error {
 		"/etc/systemd/network/%s",
 		self.Unit.Name)
 	if err := os.Symlink(self.Unit.Path, linkedName); err != nil {
+		self.removeFromParent(parent)
 		return fmt.Errorf("unable to create the unit symlink: %w", err)
 	}
+
+	self.Status = LinkEnabled
 
 	return nil
 }
@@ -75,15 +76,15 @@ func (self *NetDev) Disable() error {
 		return err
 	}
 
-	self.Status = LinkDisabled
-
-	if err := self.updateParent(parent); err != nil {
+	if err := self.removeFromParent(parent); err != nil {
 		return err
 	}
 
 	if err := os.Remove(self.Unit.Path); err != nil {
 		return err
 	}
+
+	self.Status = LinkDisabled
 
 	return deleteLink(self.Name)
 }
@@ -105,12 +106,19 @@ func (self *NetDev) Rename(newName string) error {
 		}
 	}
 
-	parent, err := self.parentNetwork()
+	var parent *Unit
+	if self.Status == LinkEnabled {
+		unit, err := self.parentNetwork()
+		if err != nil {
+			return err
+		}
+		parent = unit
+	}
+
+	network, err := self.network()
 	if err != nil {
 		return err
 	}
-
-	network, _ := NetworkFromIntf(self.Name)
 	renameNetworkUnit := self.findNetworkDropin(network)
 
 	if newName == "" {
@@ -172,35 +180,58 @@ func (self *NetDev) Rename(newName string) error {
 
 	self.load()
 
-	if err := self.updateParent(parent); err != nil {
-		return err
+	if parent != nil {
+		if err := self.addToParent(parent); err != nil {
+			return err
+		}
 	}
 
 	return deleteErr
 }
 
-func (self *NetDev) updateParent(parent *Unit) error {
-	dropinName := strings.TrimSuffix(self.Unit.Name, ".netdev")
-	dropinUnit, err := parent.NewDropin(dropinName)
+func (self *NetDev) addToParent(parent *Unit) error {
+	dropin, err := parent.NewDropin(strings.TrimSuffix(self.Unit.Name, ".netdev"))
 	if err != nil {
 		return err
 	}
 
-	switch self.Status {
-	case LinkDisabled:
-		if err := dropinUnit.Delete(); err != nil {
-			return fmt.Errorf("unable to remove the parent unit: %w", err)
-		}
-	case LinkEnabled:
-		if err := dropinUnit.Set("Network", "VLAN", self.Name); err != nil {
-			return fmt.Errorf("unable to update the parent unit: %w", err)
-		}
-		if err := dropinUnit.Save(); err != nil {
-			return fmt.Errorf("unable to update the parent unit: %w", err)
-		}
+	if err := dropin.Set("Network", "VLAN", self.Name); err != nil {
+		return fmt.Errorf("unable to update the parent unit: %w", err)
+	}
+	if err := dropin.Save(); err != nil {
+		return fmt.Errorf("unable to update the parent unit: %w", err)
 	}
 
 	return nil
+}
+
+func (self *NetDev) removeFromParent(parent *Unit) error {
+	dropin, err := parent.NewDropin(strings.TrimSuffix(self.Unit.Name, ".netdev"))
+	if err != nil {
+		return err
+	}
+
+	if err := dropin.Delete(); err != nil {
+		return fmt.Errorf("unable to remove the parent unit: %w", err)
+	}
+
+	return nil
+}
+
+// Get a Unit for the network applied to the link, or nil when the link has no
+// interface or no network.
+func (self *NetDev) network() (*Unit, error) {
+	exists, err := linkExists(self.Name)
+	if err != nil || !exists {
+		return nil, err
+	}
+
+	path, err := networkFile(self.Name)
+	if err != nil || path == "" {
+		return nil, err
+	}
+
+	return NewUnit(path)
 }
 
 func (self *NetDev) parentNetwork() (*Unit, error) {
